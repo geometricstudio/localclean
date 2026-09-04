@@ -12,6 +12,18 @@ correspond to git tags (`git tag`), not to copies of files.
 ## [Unreleased]
 
 ### Fixed
+- `global_excludes` only protected `scan` and `clean`. Other commands that
+  actually move (or rewrite) user files never consulted the same patterns:
+  `devclean`, `languages`, `uninstall`, `ubinary`, `maintain` (Adobe caches
+  and `memory_relief`), `smooth` (via `memory_relief` / Adobe), and
+  `privacy`. Each now reads `_app_config(ctx).global_excludes` and drops
+  matching paths via `_matches_exclude` before they enter the deletion /
+  thinning plan. `protect` is deliberately exempt (hardcoded PUA leftovers,
+  not general user files — an exclude must not be able to hide malware).
+  `snapshots` is also left alone: it deletes APFS Time Machine snapshots by
+  name through `tmutil`, not paths `global_excludes` can describe. Coverage
+  in `tests/test_command_excludes.py` for Adobe, `devclean`, and uninstall
+  plans.
 - Exclude matching missed a real macOS quirk: `/tmp` and `/var` are symlinks
   to `/private/tmp` and `/private/var`, so resolving a scanned path (for
   accurate `du` sizing) could rewrite it to a form that no longer matched an

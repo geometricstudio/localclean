@@ -25,7 +25,7 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import Iterable, List, Optional
 
 from rich.console import Console
 from rich.table import Table
@@ -306,8 +306,20 @@ def _scan_electron_apps() -> List[DevCacheTarget]:
     return targets
 
 
-def scan_dev_tools(quiet: bool = False) -> DevScanResult:
-    """Scan all known dev tool cache locations."""
+def scan_dev_tools(
+    quiet: bool = False,
+    excludes: Optional[Iterable[str]] = None,
+) -> DevScanResult:
+    """Scan all known dev tool cache locations.
+
+    Targets whose path matches `excludes` (the user's [global_excludes]
+    globs) are dropped from the plan so preview and execute agree.
+    Native-command targets (brew, npm) are skipped the same way when
+    their cache path matches — we will not run a cleanup that would
+    empty an excluded folder.
+    """
+    from localclean.core.scanner import _matches_exclude
+
     result = DevScanResult()
 
     def _run():
@@ -323,6 +335,12 @@ def scan_dev_tools(quiet: bool = False) -> DevScanResult:
         result.lm_studio_models = models
         if inference_target:
             result.targets.append(inference_target)
+
+        if excludes:
+            result.targets = [
+                t for t in result.targets
+                if t.path is None or not _matches_exclude(t.path, excludes)
+            ]
         
         result.targets.sort(key=lambda t: -t.size_bytes)
 
@@ -396,7 +414,11 @@ def display_dev_scan(result: DevScanResult) -> None:
 
 # ── Executor ─────────────────────────────────────────────────────────────────
 
-def execute_dev_cleanup(targets: List[DevCacheTarget], dry_run: bool = True) -> None:
+def execute_dev_cleanup(
+    targets: List[DevCacheTarget],
+    dry_run: bool = True,
+    excludes: Optional[Iterable[str]] = None,
+) -> None:
     """
     Execute dev tool cache cleanup.
 
@@ -414,6 +436,14 @@ def execute_dev_cleanup(targets: List[DevCacheTarget], dry_run: bool = True) -> 
     except ImportError:
         rprint("[red]send2trash not installed. Run: pip install send2trash[/]")
         return
+
+    from localclean.core.scanner import _matches_exclude
+
+    if excludes:
+        targets = [
+            t for t in targets
+            if t.path is None or not _matches_exclude(t.path, excludes)
+        ]
 
     total_freed = 0
 

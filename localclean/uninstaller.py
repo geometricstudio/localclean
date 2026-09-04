@@ -18,7 +18,7 @@ import plistlib
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import Iterable, List, Optional, Set
 
 from rich.console import Console
 from rich.panel import Panel
@@ -144,7 +144,10 @@ def _find_matching_paths(base: Path, patterns: List[str]) -> Set[Path]:
     return matches
 
 
-def find_leftovers(app_info: AppInfo) -> List[Path]:
+def find_leftovers(
+    app_info: AppInfo,
+    excludes: Optional[Iterable[str]] = None,
+) -> List[Path]:
     """
     Discover all likely leftovers for this app.
     Prioritizes exact bundle ID matches, then falls back to name-based.
@@ -215,9 +218,13 @@ def find_leftovers(app_info: AppInfo) -> List[Path]:
                 except Exception:
                     continue
 
+    from localclean.core.scanner import _matches_exclude
+
     # Filter out obviously dangerous or too broad matches
     filtered: List[Path] = []
     for p in leftovers:
+        if _matches_exclude(p, excludes):
+            continue
         p_str = str(p).lower()
         # Avoid deleting entire "Adobe" folder if only looking for one app, etc.
         if any(bad in p_str for bad in ["/library/application support/adobe", "/library/caches/adobe"]):
@@ -240,9 +247,13 @@ def find_leftovers(app_info: AppInfo) -> List[Path]:
     return filtered
 
 
-def build_uninstall_plan(app_info: AppInfo, include_app: bool = False) -> List[TrashItem]:
+def build_uninstall_plan(
+    app_info: AppInfo,
+    include_app: bool = False,
+    excludes: Optional[Iterable[str]] = None,
+) -> List[TrashItem]:
     """Turn discovered leftovers into TrashItem objects for the executor."""
-    leftovers = find_leftovers(app_info)
+    leftovers = find_leftovers(app_info, excludes=excludes)
     items: List[TrashItem] = []
 
     for path in leftovers:
@@ -271,8 +282,10 @@ def build_uninstall_plan(app_info: AppInfo, include_app: bool = False) -> List[T
             )
         )
 
+    from localclean.core.scanner import _matches_exclude
+
     # Optionally include the .app itself
-    if include_app and app_info.path and app_info.path.exists():
+    if include_app and app_info.path and app_info.path.exists() and not _matches_exclude(app_info.path, excludes):
         try:
             size = 0
             result = subprocess.run(["du", "-sk", str(app_info.path)], capture_output=True, text=True, timeout=15)
@@ -375,6 +388,7 @@ def uninstall_app(
     execute: bool = False,
     also_remove_app: bool = False,
     force: bool = False,
+    excludes: Optional[Iterable[str]] = None,
 ) -> None:
     """
     Main entry point for the uninstaller.
@@ -393,7 +407,9 @@ def uninstall_app(
     if app_info.bundle_id:
         console.print(f"Bundle Identifier: [green]{app_info.bundle_id}[/]")
 
-    plan = build_uninstall_plan(app_info, include_app=also_remove_app)
+    plan = build_uninstall_plan(
+        app_info, include_app=also_remove_app, excludes=excludes,
+    )
 
     if not plan:
         console.print("[yellow]No obvious leftovers found for this app.[/]")

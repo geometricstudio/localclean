@@ -40,7 +40,7 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import Iterable, List, Optional, Set
 
 from rich.console import Console
 from rich.table import Table
@@ -214,6 +214,7 @@ def scan_language_files(
     include_frameworks: bool = False,
     verbose: bool = False,
     quiet: bool = False,
+    excludes: Optional[Iterable[str]] = None,
 ) -> LanguageScanResult:
     """
     Scan /Applications for unused .lproj translation folders.
@@ -225,6 +226,8 @@ def scan_language_files(
     include_frameworks: Also scan .lproj inside bundled frameworks.
     verbose           : Print per-app progress.
     """
+    from localclean.core.scanner import _matches_exclude
+
     roots = search_roots or SEARCH_ROOTS
     keep = keep_languages if keep_languages is not None else DEFAULT_KEEP_LANGUAGES
     result = LanguageScanResult()
@@ -243,6 +246,9 @@ def scan_language_files(
 
     for app_path in track(all_apps, description="Scanning languages...", console=console, disable=quiet):
         app_name = app_path.stem
+
+        if excludes and _matches_exclude(app_path, excludes):
+            continue
 
         if _is_sip_protected(app_path):
             result.skipped_protected += 1
@@ -263,6 +269,8 @@ def scan_language_files(
         # Main Resources folder
         resources_dir = app_path / "Contents" / "Resources"
         found = _find_lproj_in_dir(resources_dir, app_name, app_path, keep, is_framework=False)
+        if excludes:
+            found = [c for c in found if not _matches_exclude(c.lproj_path, excludes)]
         result.candidates.extend(found)
 
         if verbose and found:
@@ -278,6 +286,11 @@ def scan_language_files(
                         fw_found = _find_lproj_in_dir(
                             fw, app_name, app_path, keep, is_framework=True
                         )
+                        if excludes:
+                            fw_found = [
+                                c for c in fw_found
+                                if not _matches_exclude(c.lproj_path, excludes)
+                            ]
                         result.candidates.extend(fw_found)
 
     return result

@@ -9,9 +9,10 @@ catalogs, or presets.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import List
+from typing import Iterable, List, Optional
 
 from localclean.core.executor import TrashItem
+from localclean.core.scanner import _matches_exclude
 
 
 SAFE_ADOBE_PATTERNS = [
@@ -58,12 +59,18 @@ def expand_adobe_safe_locations() -> List[Path]:
     return locations
 
 
-def build_adobe_trash_plan() -> List[TrashItem]:
-    """Build a concrete list of TrashItem objects for the executor."""
+def build_adobe_trash_plan(excludes: Optional[Iterable[str]] = None) -> List[TrashItem]:
+    """Build a concrete list of TrashItem objects for the executor.
+
+    `excludes` is the same gitignore-style glob list as [global_excludes].
+    Matching cache folders are left off the plan entirely.
+    """
     items: List[TrashItem] = []
     locations = expand_adobe_safe_locations()
 
     for loc in locations:
+        if _matches_exclude(loc, excludes):
+            continue
         try:
             size = 0
             # Use du for speed and accuracy on APFS

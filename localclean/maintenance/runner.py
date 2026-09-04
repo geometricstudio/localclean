@@ -14,7 +14,7 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
-from typing import List, Optional
+from typing import Iterable, List, Optional
 
 from rich.console import Console
 from rich.panel import Panel
@@ -70,14 +70,19 @@ def explain_task(task: MaintenanceTask) -> None:
     console.print(Panel(content, border_style=safety_color, title=f"Task: {task.key}"))
 
 
-def run_task(task: MaintenanceTask, execute: bool = False, force: bool = False) -> TaskResult:
+def run_task(
+    task: MaintenanceTask,
+    execute: bool = False,
+    force: bool = False,
+    excludes: Optional[Iterable[str]] = None,
+) -> TaskResult:
     """
     Run (or simulate) a single maintenance task.
     Special handling for deletion tasks (currently Adobe).
     """
     # === Special case: Adobe cache cleanup (real send2trash) ===
     if task.key == "adobe":
-        plan = build_adobe_trash_plan()
+        plan = build_adobe_trash_plan(excludes=excludes)
         exec_result = execute_trash_plan(
             items=plan,
             dry_run=not execute,
@@ -130,7 +135,12 @@ def run_task(task: MaintenanceTask, execute: bool = False, force: bool = False) 
             return TaskResult(task=task, success=False, output="No app specified.", dry_run=False)
 
         # Call the full uninstaller (it handles its own confirmation + execution + reporting)
-        uninstall_app(identifier.strip(), execute=True, also_remove_app=False)
+        uninstall_app(
+            identifier.strip(),
+            execute=True,
+            also_remove_app=False,
+            excludes=excludes,
+        )
         return TaskResult(task=task, success=True, output="App uninstaller completed. See output and report above.", dry_run=False)
 
     # === Special case: Low RAM Relief (safe automatic cache purge for 16GB machines) ===
@@ -168,7 +178,7 @@ def run_task(task: MaintenanceTask, execute: bool = False, force: bool = False) 
             cat = CORE_CATEGORIES.get(cat_key)
             if not cat:
                 continue
-            res = scan_category(cat)
+            res = scan_category(cat, global_excludes=list(excludes) if excludes else None)
             for scanned in res.items:
                 if scanned.size_bytes > 50 * 1024 * 1024:  # only bother with meaningful sizes
                     items.append(
@@ -226,19 +236,19 @@ def run_task(task: MaintenanceTask, execute: bool = False, force: bool = False) 
 
         # 1. Font cache
         console.print("→ Refreshing font caches...")
-        run_task(get_task("fonts"), execute=True)
+        run_task(get_task("fonts"), execute=True, excludes=excludes)
 
         # 2. Launch Services
         console.print("\n→ Rebuilding Launch Services (safe mode)...")
-        run_task(get_task("launchservices"), execute=True)
+        run_task(get_task("launchservices"), execute=True, excludes=excludes)
 
         # 3. Memory relief if it makes sense
         console.print("\n→ Checking if memory relief would help right now...")
-        run_task(get_task("memory_relief"), execute=True)
+        run_task(get_task("memory_relief"), execute=True, excludes=excludes)
 
         # 4. Launch agents review (list only — never trash from smooth)
         console.print("\n→ Reviewing Launch Agents (list only; nothing is removed)...")
-        run_task(get_task("launch_agents"), execute=False)
+        run_task(get_task("launch_agents"), execute=False, excludes=excludes)
 
         return TaskResult(
             task=task,
@@ -299,6 +309,7 @@ def run_maintenance(
     execute: bool = False,
     include_all: bool = False,
     force: bool = False,
+    excludes: Optional[Iterable[str]] = None,
 ) -> List[TaskResult]:
     """
     Main entry point used by the CLI.
@@ -316,7 +327,7 @@ def run_maintenance(
     results: List[TaskResult] = []
     for task in tasks:
         explain_task(task)
-        result = run_task(task, execute=execute, force=force)
+        result = run_task(task, execute=execute, force=force, excludes=excludes)
         results.append(result)
 
         # Show output

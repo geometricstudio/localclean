@@ -487,7 +487,13 @@ def maintain(
         )
     )
 
-    run_maintenance(task_keys=task_list, execute=execute, include_all=all, force=force)
+    run_maintenance(
+        task_keys=task_list,
+        execute=execute,
+        include_all=all,
+        force=force,
+        excludes=_app_config(ctx).global_excludes,
+    )
 
 
 @app.command()
@@ -517,7 +523,11 @@ def smooth(ctx: typer.Context, execute: bool = typer.Option(False, "--execute", 
     """
     from localclean.maintenance.runner import run_maintenance
 
-    run_maintenance(task_keys=["smooth"], execute=execute)
+    run_maintenance(
+        task_keys=["smooth"],
+        execute=execute,
+        excludes=_app_config(ctx).global_excludes,
+    )
 
 
 @app.command()
@@ -668,7 +678,11 @@ def memory(
 
     if relieve:
         rprint("")
-        run_maintenance(task_keys=["memory_relief"], execute=execute)
+        run_maintenance(
+            task_keys=["memory_relief"],
+            execute=execute,
+            excludes=_app_config(ctx).global_excludes,
+        )
         return
 
     if watch:
@@ -726,7 +740,10 @@ def privacy(
             rprint("[yellow]Aborted.[/]")
             return
 
-    plan = build_privacy_plan(include_browsers=browsers)
+    plan = build_privacy_plan(
+        include_browsers=browsers,
+        excludes=_app_config(ctx).global_excludes,
+    )
     if plan:
         execute_trash_plan(plan, dry_run=False, task_name="privacy", force=True)
     clip = clear_clipboard()
@@ -1162,6 +1179,7 @@ def uninstall(
         identifier=app_identifier,
         execute=execute,
         also_remove_app=also_remove_app,
+        excludes=_app_config(ctx).global_excludes,
     )
 
 
@@ -1235,6 +1253,7 @@ def ubinary(
     scan = scan_universal_binaries(
         include_frameworks=frameworks,
         verbose=verbose,
+        excludes=_app_config(ctx).global_excludes,
     )
 
     if not scan.candidates:
@@ -1384,6 +1403,7 @@ def languages(
         keep_languages=keep_set,
         include_frameworks=frameworks,
         verbose=verbose,
+        excludes=_app_config(ctx).global_excludes,
     )
 
     if not scan.candidates:
@@ -1486,7 +1506,8 @@ def devclean(
     )
 
     rprint("\n[bold]Scanning...[/]")
-    result = scan_dev_tools()
+    excludes = _app_config(ctx).global_excludes
+    result = scan_dev_tools(excludes=excludes)
 
     rprint("\n[bold]Results:[/]\n")
     display_dev_scan(result)
@@ -1513,7 +1534,7 @@ def devclean(
             rprint("[yellow]Aborted.[/]")
             return
 
-    execute_dev_cleanup(result.targets, dry_run=False)
+    execute_dev_cleanup(result.targets, dry_run=False, excludes=excludes)
 
 
 def _human_size_local(num_bytes: int) -> str:

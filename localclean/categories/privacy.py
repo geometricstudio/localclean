@@ -185,7 +185,13 @@ def collect_privacy_targets(include_browsers: bool = True) -> List[PrivacyTarget
     return [t for t in items if t and (t.paths or t.special)]
 
 
-def build_privacy_plan(keys: Optional[List[str]] = None, include_browsers: bool = False) -> List[TrashItem]:
+def build_privacy_plan(
+    keys: Optional[List[str]] = None,
+    include_browsers: bool = False,
+    excludes: Optional[List[str]] = None,
+) -> List[TrashItem]:
+    from localclean.core.scanner import _matches_exclude
+
     targets = collect_privacy_targets(include_browsers=True)
     if keys:
         want = set(keys)
@@ -198,6 +204,8 @@ def build_privacy_plan(keys: Optional[List[str]] = None, include_browsers: bool 
         if t.special:
             continue
         for p in t.paths:
+            if _matches_exclude(p, excludes):
+                continue
             items.append(TrashItem(
                 path=p,
                 size_bytes=run_du_size(p, timeout=8) or (p.stat().st_size if p.is_file() else 0),

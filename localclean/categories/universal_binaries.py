@@ -229,6 +229,7 @@ def scan_universal_binaries(
     search_roots: Optional[List[str]] = None,
     include_frameworks: bool = False,
     verbose: bool = False,
+    excludes: Optional[List[str]] = None,
 ) -> UniversalBinaryScanResult:
     """
     Scan /Applications and ~/Applications for fat binaries with Intel slices.
@@ -239,6 +240,8 @@ def scan_universal_binaries(
     include_frameworks : Also scan bundled frameworks (slower, more complete).
     verbose            : Print per-app progress.
     """
+    from localclean.core.scanner import _matches_exclude
+
     roots = search_roots or SEARCH_ROOTS
     result = UniversalBinaryScanResult()
 
@@ -256,6 +259,9 @@ def scan_universal_binaries(
 
     for app_path in track(all_apps, description="Scanning app bundles...", console=console):
         app_name = app_path.stem
+
+        if excludes and _matches_exclude(app_path, excludes):
+            continue
 
         if _is_sip_protected(app_path):
             result.skipped_protected += 1
