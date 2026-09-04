@@ -11,6 +11,8 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-09-04
+
 ### Fixed
 - Menu bar "Safari / Chrome / Browser caches" ran `localclean memory --relieve`
   (a general RAM-pressure purge) with the real command left as a trailing
