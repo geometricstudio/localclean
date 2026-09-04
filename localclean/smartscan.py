@@ -65,17 +65,26 @@ def _human_size(num_bytes: int) -> str:
 
 
 def _du(path: Path) -> int:
-    """Fast APFS-aware size via du -sk."""
-    try:
-        result = subprocess.run(
-            ["du", "-sk", str(path)],
-            capture_output=True, text=True, timeout=15,
-        )
-        if result.stdout:
-            return int(result.stdout.split()[0]) * 1024
-    except Exception:
-        pass
-    return 0
+    """Fast APFS-aware size via du -sk. Prefer scan_* in scanner.py for
+    reclaimable totals so CLI `scan` and this dashboard do not invent
+    two definitions of the same tile.
+    """
+    from localclean.core.scanner import run_du_size
+    return run_du_size(path) or 0
+
+
+def _scan_cli_category(key: str):
+    """Same ScanResult `localclean scan` would show for this category.
+
+    Does not pass global_excludes (dashboard has no config ctx). That is
+    a known gap, not part of this pass — see CHANGELOG.
+    """
+    from localclean.categories.definitions import get_category
+    from localclean.core.scanner import scan_category
+    cat = get_category(key)
+    if not cat:
+        return None
+    return scan_category(cat)
 
 
 # ── Individual scanners (run in parallel) ──────────────────────────────────
@@ -157,12 +166,12 @@ def _scan_health() -> List[Finding]:
 
 
 def _scan_caches() -> List[Finding]:
-    """User caches and logs."""
+    """User caches and logs — same totals as `localclean scan`."""
     findings = []
 
-    caches_path = Path.home() / "Library" / "Caches"
-    if caches_path.exists():
-        size = _du(caches_path)
+    caches = _scan_cli_category("user_caches")
+    if caches and caches.total_size_bytes:
+        size = caches.total_size_bytes
         if size > 200 * 1024 * 1024:  # >200 MB
             findings.append(Finding(
                 title="User Application Caches",
@@ -219,13 +228,14 @@ def _scan_caches() -> List[Finding]:
 
 
 def _scan_adobe() -> List[Finding]:
-    """Adobe Creative Cloud caches."""
+    """Adobe caches — same locations as `localclean maintain --tasks adobe`."""
     findings = []
-    adobe_paths = [
-        Path.home() / "Library" / "Caches" / "Adobe",
-        Path.home() / "Library" / "Application Support" / "Adobe" / "Common" / "Media Cache",
-    ]
-    total = sum(_du(p) for p in adobe_paths if p.exists())
+    try:
+        from localclean.categories.adobe import build_adobe_trash_plan
+        plan = build_adobe_trash_plan()
+        total = sum(i.size_bytes for i in plan)
+    except Exception:
+        return findings
     if total > 100 * 1024 * 1024:
         findings.append(Finding(
             title="Adobe Caches",
@@ -247,42 +257,46 @@ def _scan_adobe() -> List[Finding]:
 
 
 def _scan_downloads() -> List[Finding]:
-    """Old or large files in ~/Downloads."""
+    """Same definition as CLI `scan` category Old Downloads.
+
+    Not the raw size of ~/Downloads. That used to be a second, larger
+    number on the dashboard under a nearly identical label.
+    """
     findings = []
-    downloads = Path.home() / "Downloads"
-    if not downloads.exists():
+    result = _scan_cli_category("old_downloads")
+    if not result or not result.total_size_bytes:
         return findings
-    total = _du(downloads)
-    if total > 500 * 1024 * 1024:
-        findings.append(Finding(
-            title="Large Downloads folder",
-            priority=Priority.P2,
-            size_bytes=total,
-            note="Review manually — may contain installers, old archives, forgotten files.",
-            command="ls -lhS ~/Downloads",
-        ))
+    total = result.total_size_bytes
+    n = len(result.items)
+    note = (
+        f"{n} item(s) in ~/Downloads over 50 MB "
+        f"(files: also skip if newer than 60 days and under 50 MB)."
+    )
+    findings.append(Finding(
+        title="Old Downloads",
+        priority=Priority.P2,
+        size_bytes=total,
+        note=note,
+        command="localclean clean --category old_downloads",
+    ))
     return findings
 
 
 def _scan_ds_store() -> List[Finding]:
-    """Count .DS_Store files across home directory."""
+    """Same walk and real file sizes as `localclean scan` ds_store."""
     findings = []
-    try:
-        result = subprocess.run(
-            ["find", str(Path.home()), "-name", ".DS_Store", "-not", "-path", "*/.*"],
-            capture_output=True, text=True, timeout=20,
-        )
-        count = len(result.stdout.strip().splitlines()) if result.stdout.strip() else 0
-        if count > 100:
-            findings.append(Finding(
-                title=f".DS_Store files ({count:,})",
-                priority=Priority.P2,
-                size_bytes=count * 6144,  # ~6 KB average
-                note="Finder metadata. Harmless but numerous — cosmetic cleanup.",
-                command="localclean clean --category ds_store --execute",
-            ))
-    except Exception:
-        pass
+    result = _scan_cli_category("ds_store")
+    if not result:
+        return findings
+    count = len(result.items)
+    if count > 100:
+        findings.append(Finding(
+            title=f".DS_Store files ({count:,})",
+            priority=Priority.P2,
+            size_bytes=result.total_size_bytes,
+            note="Finder metadata. Harmless but numerous — cosmetic cleanup.",
+            command="localclean clean --category ds_store --execute",
+        ))
     return findings
 
 
@@ -406,27 +420,28 @@ def _scan_dev_tools() -> List[Finding]:
 
 
 def _scan_trash() -> List[Finding]:
-    """Items sitting in Trash."""
+    """Same total as CLI `scan` Trash Bins (~/.Trash plus volume trashes)."""
     findings = []
-    trash = Path.home() / ".Trash"
-    if trash.exists():
-        size = _du(trash)
-        if size > 500 * 1024 * 1024:
-            findings.append(Finding(
-                title="Trash not emptied",
-                priority=Priority.P1,
-                size_bytes=size,
-                note="Items in Trash still occupy disk space until emptied.",
-                command="Empty Trash in Finder (right-click → Empty Trash)",
-            ))
-        elif size > 100 * 1024 * 1024:
-            findings.append(Finding(
-                title="Trash contains items",
-                priority=Priority.P2,
-                size_bytes=size,
-                note="Consider emptying Trash to reclaim space.",
-                command="Empty Trash in Finder",
-            ))
+    result = _scan_cli_category("trash")
+    if not result:
+        return findings
+    size = result.total_size_bytes
+    if size > 500 * 1024 * 1024:
+        findings.append(Finding(
+            title="Trash Bins",
+            priority=Priority.P1,
+            size_bytes=size,
+            note="User Trash plus trashes on mounted volumes. Empty in Finder to reclaim.",
+            command="Empty Trash in Finder (right-click → Empty Trash)",
+        ))
+    elif size > 100 * 1024 * 1024:
+        findings.append(Finding(
+            title="Trash Bins",
+            priority=Priority.P2,
+            size_bytes=size,
+            note="User Trash plus trashes on mounted volumes.",
+            command="Empty Trash in Finder",
+        ))
     return findings
 
 

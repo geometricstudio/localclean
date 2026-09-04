@@ -12,6 +12,21 @@ correspond to git tags (`git tag`), not to copies of files.
 ## [Unreleased]
 
 ### Fixed
+- Dashboard SmartScan and CLI `scan` used to report two different Downloads
+  numbers under lookalike labels: CLI "Old Downloads" was
+  `scan_old_downloads()` (entries over 50 MB; files also skip if newer than
+  60 days *and* under 50 MB), while the dashboard tile "Large Downloads
+  folder" was a raw `du` of the entire ~/Downloads tree. SmartScan now
+  calls the same `scan_old_downloads()` path, titled "Old Downloads". The
+  same class of silent disagreement existed for Adobe (two hardcoded
+  folders vs `build_adobe_trash_plan()`), .DS_Store (`find` + 6 KB guess vs
+  real file sizes on the CLI roots), Trash (user Trash only vs user +
+  volume trashes), and User Caches (local `_du` vs `scan_simple_directory`).
+  Those tiles now reuse the CLI scanners. `_du()` in smartscan.py still
+  exists as a thin wrapper around `run_du_size`. SmartScan still does **not**
+  pass `global_excludes` into those scanners (no config ctx on the dashboard
+  path) — flagged only, not fixed in this pass. Regression:
+  `tests/test_smartscan_align.py`.
 - `global_excludes` only protected `scan` and `clean`. Other commands that
   actually move (or rewrite) user files never consulted the same patterns:
   `devclean`, `languages`, `uninstall`, `ubinary`, `maintain` (Adobe caches
