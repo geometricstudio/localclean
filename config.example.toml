@@ -1,0 +1,80 @@
+# localclean configuration
+# Copy to ~/.config/localclean/config.toml or use --config /path/to/file
+
+[general]
+# Default behavior is ALWAYS dry-run. This flag only affects the default display.
+# You must still pass --execute to actually clean.
+default_dry_run = true
+
+# Where to store detailed reports (JSON + Markdown)
+report_dir = "~/localclean/reports"
+
+# Keep this many recent reports
+keep_reports = 30
+
+# Global excludes (applied to all categories). Supports gitignore-style globs.
+[global_excludes]
+patterns = [
+  "**/.git/**",
+  "**/node_modules/**",
+  "**/.venv/**",
+  "**/venv/**",
+  "**/__pycache__/**",
+  "**/.DS_Store",
+  # Add your own heavy but wanted folders here
+  # "Pictures/Photos Library.photoslibrary/**",
+]
+
+[thresholds]
+# Only consider files/folders older than this for "old junk" categories
+min_age_days = 30
+
+# Ignore items smaller than this in "large file" views
+min_size_mb = 5
+
+# Large & Old Files (`localclean large`). External volumes stay off
+# so a USB library (BookStudio) is never walked unless you opt in.
+[large_files]
+min_size_mb = 100
+min_age_days = 30
+include_volumes = false
+
+[categories]
+# Per-category overrides
+
+[categories.user_caches]
+enabled = true
+# We almost always want to clean caches
+risk = "low"
+
+[categories.user_logs]
+enabled = true
+risk = "low"
+
+[categories.trash]
+enabled = true
+# Emptying trash is usually what you want when you run the tool
+risk = "low"
+
+[categories.old_downloads]
+enabled = true
+# Be more conservative on Downloads
+min_age_days = 90
+min_size_mb = 50
+
+[categories.xcode]
+enabled = false          # Opt-in for developers
+risk = "medium"
+
+[categories.dev_artifacts]
+enabled = false
+scan_roots = [
+  "~/Projects",
+  "~/Developer",
+  "~/code",
+  "~/work",
+]
+
+# Privacy sweep: default is the safe group only (no browser sign-out).
+[privacy]
+include_browsers_by_default = false

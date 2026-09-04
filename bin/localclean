@@ -1,0 +1,39 @@
+#!/bin/zsh
+#
+# localclean - Convenience launcher
+#
+# This script automatically activates the project's virtual environment
+# and runs the localclean CLI.
+#
+# Recommended setup (add one of these to your ~/.zshrc):
+#
+#   # Option 1: Alias (easiest)
+#   alias localclean='~/Projects/localclean/bin/localclean'
+#
+#   # Option 2: Add to PATH (feels like a real command)
+#   export PATH="$HOME/Projects/localclean/bin:$PATH"
+#
+# After adding to ~/.zshrc, reload with: source ~/.zshrc
+
+set -e
+
+# Resolve the directory this script actually lives in (handles symlinks)
+SCRIPT_DIR="${0:A:h}"
+PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
+VENV_DIR="$PROJECT_DIR/.venv"
+PYTHON="$VENV_DIR/bin/python"
+CLI="$PROJECT_DIR/localclean.py"
+
+if [[ ! -x "$PYTHON" ]]; then
+    echo "localclean: Virtual environment not found at $VENV_DIR"
+    echo "Running setup..."
+    if [[ -x "$PROJECT_DIR/setup.sh" ]]; then
+        (cd "$PROJECT_DIR" && ./setup.sh)
+    else
+        echo "Error: setup.sh not found. Please run it manually."
+        exit 1
+    fi
+fi
+
+# Run the CLI using the project's Python (no need to activate the whole venv)
+exec "$PYTHON" "$CLI" "$@"

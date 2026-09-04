@@ -1,0 +1,29 @@
+# localclean - Privacy-first local macOS maintenance
+# Core dependencies (keep minimal for auditability)
+#
+# Requires Python 3.11+
+# Developed and tested on macOS (Apple Silicon)
+
+typer[all]>=0.12.0
+rich>=13.7.0
+pydantic>=2.7.0
+pydantic-settings>=2.3.0
+
+# Safe deletion - always prefer trash over unlink
+send2trash>=1.8.3
+
+# Human readable sizes and nice output
+humanize>=4.9.0
+
+# Process inspection (detect running apps before cleaning their caches)
+psutil>=5.9.8
+
+# TOML config (stdlib tomllib in 3.11+, but we support nice editing)
+tomlkit>=0.12.4
+
+# Optional but recommended for faster deep scans on large trees
+# (will be used if present)
+# scandir  # stdlib is fine now
+
+# For future TUI exploration (Textual is excellent)
+# textual>=0.70.0

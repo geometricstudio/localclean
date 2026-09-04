@@ -1,0 +1,32 @@
+# Changelog
+
+This tracks what changed between versions of localclean, newest first.
+It exists so "what changed since last time" is answered by reading one
+file instead of comparing folders or file names by hand — that job now
+belongs to git (each commit is a timestamped, attributed snapshot) plus
+this human-readable summary of *why* each one mattered.
+
+Format follows [Keep a Changelog](https://keepachangelog.com/). Versions
+correspond to git tags (`git tag`), not to copies of files.
+
+## [Unreleased]
+
+### Fixed
+- `global_excludes` and per-category exclude patterns (documented in
+  `README.md` and `config.example.toml`) were accepted by every scanner
+  function but never actually applied anywhere, and the `clean` command
+  didn't even pass them into the scan at all — so a configured exclude
+  protected nothing, in preview or in real execution. Added
+  `_matches_exclude()` in `localclean/core/scanner.py`, wired it into
+  every scan_* function and into `clean`, and added
+  `tests/test_scanner_excludes.py` to keep it that way.
+
+## [0.1.0-dev] - 2026-09-04
+
+Initial tracked baseline: safe-by-default dry-run scanning across
+caches, logs, trash, .DS_Store, old downloads, browser caches, Adobe,
+dev artifacts and Xcode; `send2trash`-based execution with JSON +
+Markdown reports and an `undo` command; Mac Mini health diagnostics;
+Launch Agents / Background Items inspector; app uninstaller; local
+PUA/threat check (`protect`); SmartScan priority dashboard; menu bar
+and dashboard companions in `bin/`.

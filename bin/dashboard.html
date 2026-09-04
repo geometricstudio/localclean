@@ -1,0 +1,825 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>localclean</title>
+<style>
+  :root {
+    --bg:        #1c1c1e;
+    --surface:   #2c2c2e;
+    --border:    #3a3a3c;
+    --text:      #f2f2f7;
+    --muted:     #8e8e93;
+    --red:       #ff453a;
+    --red-bg:    rgba(255,69,58,0.12);
+    --yellow:    #ffd60a;
+    --yellow-bg: rgba(255,214,10,0.10);
+    --green:     #30d158;
+    --blue:      #0a84ff;
+    --radius:    10px;
+    --mono:      "SF Mono", "Menlo", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    font-size: 13px;
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 20px 14px;
+    border-bottom: 1px solid var(--border);
+    position: sticky;
+    top: 0;
+    background: var(--bg);
+    z-index: 10;
+  }
+  .header h1 { font-size: 15px; font-weight: 600; letter-spacing: -0.2px; }
+  .header .subtitle { color: var(--muted); font-size: 12px; margin-top: 1px; }
+
+  .health-badge {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 4px 12px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .health-badge.good   { color: var(--green);  border-color: var(--green); }
+  .health-badge.warn   { color: var(--yellow); border-color: var(--yellow); }
+  .health-badge.crit   { color: var(--red);    border-color: var(--red); }
+
+  .scan-btn {
+    background: var(--blue);
+    color: #fff;
+    border: none;
+    border-radius: 8px;
+    padding: 6px 14px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: opacity 0.15s;
+  }
+  .scan-btn:hover    { opacity: 0.85; }
+  .scan-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 60px 20px;
+    color: var(--muted);
+    gap: 12px;
+  }
+  .spinner {
+    width: 24px; height: 24px;
+    border: 2px solid var(--border);
+    border-top-color: var(--blue);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .main { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+
+  .summary { display: flex; gap: 10px; flex-wrap: wrap; }
+  .summary-chip {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .summary-chip .val        { font-weight: 700; }
+  .summary-chip .val.red    { color: var(--red); }
+  .summary-chip .val.yellow { color: var(--yellow); }
+  .summary-chip .val.green  { color: var(--green); }
+  .summary-chip .lbl        { color: var(--muted); }
+
+  .section { display: flex; flex-direction: column; gap: 6px; }
+  .section-header { display: flex; align-items: baseline; gap: 8px; padding: 0 2px; }
+  .section-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; }
+  .section-title.p1 { color: var(--red); }
+  .section-title.p2 { color: var(--yellow); }
+  .section-title.p3 { color: var(--muted); }
+  .section-total { font-size: 11px; color: var(--muted); }
+
+  .finding {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 11px 14px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    transition: border-color 0.15s;
+  }
+  .finding:hover  { border-color: #555; }
+  .finding.p1 { border-left: 3px solid var(--red); }
+  .finding.p2 { border-left: 3px solid var(--yellow); }
+  .finding.p3 { border-left: 3px solid var(--muted); }
+
+  .finding-info  { flex: 1; min-width: 0; }
+  .finding-title { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .finding-note  { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .finding-cmd   { color: var(--blue); font-size: 10px; font-family: var(--mono); margin-top: 3px; opacity: 0.8; }
+
+  .finding-size {
+    font-size: 13px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    min-width: 68px;
+    text-align: right;
+    color: var(--green);
+    flex-shrink: 0;
+  }
+  .finding-size.muted { color: var(--muted); }
+
+  .exec-btn {
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    padding: 4px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.12s, border-color 0.12s;
+    flex-shrink: 0;
+  }
+  .exec-btn:hover         { background: var(--border); }
+  .exec-btn.p1            { color: var(--red);    border-color: var(--red); }
+  .exec-btn.p1:hover      { background: var(--red-bg); }
+  .exec-btn.p2            { color: var(--yellow); border-color: var(--yellow); }
+  .exec-btn.p2:hover      { background: var(--yellow-bg); }
+  .exec-btn:disabled      { opacity: 0.4; cursor: not-allowed; }
+  .exec-btn.done          { color: var(--green); border-color: var(--green); }
+
+  .models-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+  .models-table td { padding: 5px 10px; border-bottom: 1px solid var(--border); color: var(--muted); }
+  .models-table td:last-child { text-align: right; color: var(--yellow); font-weight: 600; }
+  .models-table tr:last-child td { border-bottom: none; font-weight: 700; color: var(--text); }
+
+  .toast {
+    position: fixed;
+    bottom: 20px; right: 20px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 16px;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.4);
+    opacity: 0;
+    transform: translateY(6px);
+    transition: opacity 0.2s, transform 0.2s;
+    z-index: 100;
+    max-width: 300px;
+  }
+  .toast.show    { opacity: 1; transform: translateY(0); }
+  .toast.success { color: var(--green);  border-color: var(--green); }
+  .toast.error   { color: var(--red);    border-color: var(--red); }
+  .toast.info    { color: var(--blue);   border-color: var(--blue); }
+
+  /* Modal confirm */
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.6);
+    z-index: 200;
+    align-items: center;
+    justify-content: center;
+  }
+  .modal-overlay.show { display: flex; }
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 24px;
+    max-width: 380px;
+    width: 90%;
+    box-shadow: 0 8px 40px rgba(0,0,0,0.6);
+  }
+  .modal h3 { font-size: 15px; font-weight: 700; margin-bottom: 8px; }
+  .modal p  { color: var(--muted); font-size: 12px; line-height: 1.6; margin-bottom: 20px; }
+  .modal-btns { display: flex; gap: 10px; justify-content: flex-end; }
+  .modal-cancel {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    border-radius: 8px;
+    padding: 7px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .modal-cancel:hover { background: var(--border); }
+  .modal-confirm {
+    background: var(--red);
+    border: none;
+    color: #fff;
+    border-radius: 8px;
+    padding: 7px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .modal-confirm:hover { opacity: 0.85; }
+
+  .empty { text-align: center; padding: 40px 20px; color: var(--muted); }
+  .empty .icon { font-size: 32px; margin-bottom: 8px; }
+
+  .tabs { display: flex; gap: 4px; padding: 10px 20px 0; border-bottom: 1px solid var(--border); }
+  .tab {
+    background: transparent; border: none; color: var(--muted);
+    padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  .tab:hover { color: var(--text); }
+  .tab.active { color: var(--text); border-bottom-color: var(--blue); }
+  .tab .count {
+    display: inline-block; min-width: 16px; padding: 0 5px; margin-left: 6px;
+    border-radius: 8px; background: var(--surface); border: 1px solid var(--border);
+    font-size: 10px; color: var(--muted);
+  }
+  .tab .count.warn { color: var(--yellow); border-color: var(--yellow); }
+
+  .row-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .row-table th {
+    text-align: left; color: var(--muted); font-size: 10px; font-weight: 700;
+    text-transform: uppercase; letter-spacing: 0.4px; padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .row-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  .row-table tr:last-child td { border-bottom: none; }
+  .row-table tr.rec-remove { background: var(--red-bg); }
+  .row-table .name { font-weight: 600; }
+  .row-table .muted { color: var(--muted); font-size: 11px; }
+  .row-table .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--green); font-weight: 600; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .hint { color: var(--muted); font-size: 11px; line-height: 1.5; margin-bottom: 10px; }
+  .modal { max-width: 520px; }
+  .modal ul { margin: 0 0 16px 18px; color: var(--muted); font-size: 11px; max-height: 160px; overflow: auto; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <div>
+    <h1>localclean</h1>
+    <div class="subtitle">Mac Mini &middot; M2 Pro &middot; <span style="opacity:0.5">v2.4</span></div>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px;">
+    <div class="health-badge" id="healthBadge">&mdash;</div>
+    <button class="scan-btn" id="scanBtn" onclick="startScan()">SmartScan</button>
+  </div>
+</div>
+
+<div class="tabs" id="tabs" style="display:none">
+  <button class="tab active" id="tab-overview" onclick="showTab('overview')">Overview</button>
+  <button class="tab" id="tab-agents" onclick="showTab('agents')">Agents <span class="count" id="agentCount">0</span></button>
+  <button class="tab" id="tab-apps" onclick="showTab('apps')">Apps <span class="count" id="appCount">0</span></button>
+  <button class="tab" id="tab-files" onclick="showTab('files')">Large files <span class="count" id="fileCount">0</span></button>
+  <button class="tab" id="tab-privacy" onclick="showTab('privacy')">Privacy</button>
+  <button class="tab" id="tab-protect" onclick="showTab('protect')">Protect <span class="count" id="protectCount">0</span></button>
+</div>
+
+<div id="content">
+  <div class="loading">
+    <div class="spinner"></div>
+    <div>Starting up&hellip;</div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="modal-overlay" id="modalOverlay">
+  <div class="modal">
+    <h3 id="modalTitle">Confirm</h3>
+    <p id="modalMsg"></p>
+    <div class="modal-btns">
+      <button class="modal-cancel" onclick="modalCancel()">Cancel</button>
+      <button class="modal-confirm" id="modalOk" onclick="modalConfirm()">Run</button>
+    </div>
+  </div>
+</div>
+
+<script>
+var scanning = false;
+var currentData = { findings: [], agents: [], apps: [], large_files: [], lm_models: [], health: {} };
+var activeTab = 'overview';
+var pendingAction = null;
+
+function humanSize(bytes) {
+  if (!bytes || bytes === 0) return '--';
+  var units = ['B','KB','MB','GB'];
+  var v = bytes;
+  for (var i = 0; i < units.length; i++) {
+    if (v < 1024) return v.toFixed(1) + ' ' + units[i];
+    v /= 1024;
+  }
+  return v.toFixed(1) + ' TB';
+}
+
+function showToast(msg, type) {
+  type = type || 'info';
+  var t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = 'toast ' + type + ' show';
+  setTimeout(function() { t.className = 'toast'; }, 3500);
+}
+
+function setContent(html) {
+  document.getElementById('content').innerHTML = html;
+}
+
+function showError(msg) {
+  document.getElementById('tabs').style.display = 'none';
+  setContent(
+    '<div class="empty">' +
+    '<div class="icon">&#9888;</div>' +
+    '<div style="color:#ff453a;margin-bottom:8px">Error</div>' +
+    '<div style="color:#8e8e93;font-size:11px;word-break:break-all">' + msg + '</div>' +
+    '<div style="margin-top:16px"><button class="scan-btn" onclick="startScan()">Retry</button></div>' +
+    '</div>'
+  );
+}
+
+function showLoading() {
+  setContent(
+    '<div class="loading">' +
+    '<div class="spinner"></div>' +
+    '<div>Running SmartScan&hellip;</div>' +
+    '</div>'
+  );
+}
+
+function startScan() {
+  if (scanning) return;
+  if (typeof pywebview === 'undefined' || !pywebview.api) {
+    showError('pywebview.api not available. PyWebView bridge not ready.');
+    return;
+  }
+  scanning = true;
+  document.getElementById('scanBtn').disabled = true;
+  document.getElementById('scanBtn').textContent = 'Scanning...';
+  showLoading();
+
+  pywebview.api.smartscan().then(function(raw) {
+    var data;
+    try {
+      data = JSON.parse(raw);
+    } catch(e) {
+      throw new Error('JSON parse error: ' + String(raw).substring(0, 150));
+    }
+    if (data.error && !(data.findings && data.findings.length)) {
+      throw new Error(data.error);
+    }
+    currentData = data;
+    document.getElementById('tabs').style.display = 'flex';
+    var rec = (data.agents || []).filter(function(a) { return a.recommend === 'remove'; }).length;
+    document.getElementById('agentCount').textContent = (data.agents || []).length;
+    document.getElementById('agentCount').className = 'count' + (rec ? ' warn' : '');
+    document.getElementById('appCount').textContent = (data.apps || []).length;
+    document.getElementById('fileCount').textContent = (data.large_files || []).length;
+    var ph = (data.protect || []).filter(function(h) { return h.trashable; }).length;
+    document.getElementById('protectCount').textContent = ph;
+    document.getElementById('protectCount').className = 'count' + (ph ? ' warn' : '');
+    showTab(activeTab);
+  }).catch(function(err) {
+    showError(String(err));
+  }).finally(function() {
+    scanning = false;
+    document.getElementById('scanBtn').disabled = false;
+    document.getElementById('scanBtn').textContent = 'SmartScan';
+  });
+}
+
+function showTab(name) {
+  activeTab = name;
+  ['overview','agents','apps','files','privacy','protect'].forEach(function(t) {
+    var el = document.getElementById('tab-' + t);
+    if (el) el.className = 'tab' + (t === name ? ' active' : '');
+  });
+  if (name === 'overview') renderOverview();
+  else if (name === 'agents') renderAgents();
+  else if (name === 'apps') renderApps();
+  else if (name === 'files') renderFiles();
+  else if (name === 'privacy') renderPrivacy();
+  else renderProtect();
+}
+
+function renderOverview() {
+  var findings = currentData.findings || [];
+  var health   = currentData.health   || {};
+  var models   = currentData.lm_models || [];
+
+  var score = health.score;
+  if (score !== undefined) {
+    var badge = document.getElementById('healthBadge');
+    badge.textContent = 'Health ' + score + '/100';
+    badge.className = 'health-badge ' + (score >= 75 ? 'good' : score >= 55 ? 'warn' : 'crit');
+  }
+
+  function skipCard(f) {
+    var t = (f.title || '').toLowerCase();
+    return t.indexOf('removable agent') !== -1 || t.indexOf('large/old files') !== -1;
+  }
+
+  var p1 = findings.filter(function(f) { return f.priority === 1 && !skipCard(f); });
+  var p2 = findings.filter(function(f) { return f.priority === 2 && !skipCard(f); });
+  var p3 = findings.filter(function(f) { return f.priority === 3; });
+
+  var p1total = p1.reduce(function(s,f) { return s + (f.size_bytes||0); }, 0);
+  var p2total = p2.reduce(function(s,f) { return s + (f.size_bytes||0); }, 0);
+
+  var recAgents = (currentData.agents || []).filter(function(a) { return a.recommend === 'remove'; }).length;
+  var nApps = (currentData.apps || []).length;
+  var nFiles = (currentData.large_files || []).length;
+  var fileBytes = (currentData.large_files || []).reduce(function(s,h) { return s + (h.size_bytes||0); }, 0);
+
+  var html = '<div class="main">';
+  html += '<div class="summary">' +
+    '<div class="summary-chip"><span class="val red">'    + humanSize(p1total) + '</span><span class="lbl">P1 immediately</span></div>' +
+    '<div class="summary-chip"><span class="val yellow">' + humanSize(p2total) + '</span><span class="lbl">P2 with review</span></div>' +
+    '<div class="summary-chip" style="cursor:pointer" onclick="showTab(\'agents\')"><span class="val yellow">' + recAgents + '</span><span class="lbl">agents to review</span></div>' +
+    '<div class="summary-chip" style="cursor:pointer" onclick="showTab(\'apps\')"><span class="val">' + nApps + '</span><span class="lbl">apps listed</span></div>' +
+    '</div>';
+
+  if (p1.length) {
+    html += '<div class="section"><div class="section-header"><span class="section-title p1">Priority 1 &mdash; Act now</span><span class="section-total">' + humanSize(p1total) + '</span></div>';
+    for (var i = 0; i < p1.length; i++) html += findingCard(p1[i], 'p1', i);
+    html += '</div>';
+  }
+  if (p2.length) {
+    html += '<div class="section"><div class="section-header"><span class="section-title p2">Priority 2 &mdash; Worth doing</span><span class="section-total">' + humanSize(p2total) + '</span></div>';
+    for (var i = 0; i < p2.length; i++) html += findingCard(p2[i], 'p2', i + 100);
+    html += '</div>';
+  }
+
+  html += '<div class="section"><div class="hint">Open the <b>Agents</b> tab to see every Launch Agent (tick to remove). Open <b>Apps</b> to uninstall leftovers per app — there is no uninstall-everything button. <b>Large files</b> lists the 15.9 GB of old movies/downloads; tick only what you want in Trash.</div></div>';
+
+  if (nFiles) {
+    html += '<div class="finding p2" style="cursor:pointer" onclick="showTab(\'files\')"><div class="finding-info"><div class="finding-title">Large / old files (' + nFiles + ')</div><div class="finding-note">Review the list, then trash selected. External disks skipped.</div></div><div class="finding-size">' + humanSize(fileBytes) + '</div></div>';
+  }
+  if (recAgents) {
+    html += '<div class="finding p2" style="cursor:pointer" onclick="showTab(\'agents\')"><div class="finding-info"><div class="finding-title">' + recAgents + ' Launch Agent(s) recommended for removal</div><div class="finding-note">Click to open the full list with checkboxes.</div></div></div>';
+  }
+
+  if (models.length) {
+    var modTotal = models.reduce(function(s,m) { return s + m.size; }, 0);
+    html += '<div class="section"><div class="section-header"><span class="section-title p3">LM Studio Models &mdash; review only</span><span class="section-total">' + humanSize(modTotal) + ' &middot; never auto-deleted</span></div><div class="finding p3"><div class="finding-info" style="width:100%"><table class="models-table">';
+    for (var i = 0; i < models.length; i++) {
+      html += '<tr><td>' + esc(models[i].name) + '</td><td>' + humanSize(models[i].size) + '</td></tr>';
+    }
+    html += '<tr><td>TOTAL</td><td>' + humanSize(modTotal) + '</td></tr></table>';
+    html += '<div class="finding-note" style="margin-top:8px">Open LM Studio &rarr; My Models to remove unused ones</div></div></div></div>';
+  }
+  if (p3.length) {
+    html += '<div class="section"><div class="section-header"><span class="section-title p3">System info</span></div>';
+    for (var i = 0; i < p3.length; i++) html += findingCard(p3[i], 'p3', i + 200);
+    html += '</div>';
+  }
+  var hist = currentData.history || [];
+  if (hist.length) {
+    html += '<div class="section"><div class="section-header"><span class="section-title p3">Health history</span></div><div class="finding p3"><div class="finding-info" style="width:100%"><div class="muted">';
+    html += hist.map(function(r) { return esc(String(r.ts||'').slice(5,16)) + ' ' + r.score; }).join('  ·  ');
+    html += '</div></div></div></div>';
+  }
+  html += '</div>';
+  setContent(html);
+}
+
+function renderPrivacy() {
+  var items = currentData.privacy || [];
+  var html = '<div class="main">';
+  html += '<div class="hint">Safe group: recents, saved windows, Quick Look, clipboard. Browser group signs you out of websites. Mailboxes and Photos are never touched.</div>';
+  html += '<div class="toolbar">';
+  html += '<button class="exec-btn p2" onclick="runPrivacy(false)">Sweep safe group</button>';
+  html += '<button class="exec-btn p1" onclick="runPrivacy(true)">Sweep safe + browsers (sign-out)</button>';
+  html += '</div>';
+  html += '<div class="finding"><table class="row-table"><tr><th>Group</th><th>Item</th><th>Size</th><th>Note</th></tr>';
+  for (var i = 0; i < items.length; i++) {
+    var t = items[i];
+    html += '<tr><td class="muted">' + esc(t.group) + '</td><td class="name">' + esc(t.label) + '</td>';
+    html += '<td class="num">' + humanSize(t.size_bytes) + '</td><td class="muted">' + esc(t.note) + '</td></tr>';
+  }
+  html += '</table></div></div>';
+  setContent(html);
+}
+
+function runPrivacy(browsers) {
+  var title = browsers ? 'Clear recents and browser cookies/history?' : 'Clear recents, saved windows, Quick Look, clipboard?';
+  pendingAction = function() {
+    var cmd = browsers ? 'localclean privacy --browsers --execute --force' : 'localclean privacy --execute --force';
+    showToast('Privacy sweep…', 'info');
+    pywebview.api.execute(cmd).then(function(raw) {
+      var d = JSON.parse(raw);
+      if (d.success) { showToast('Privacy sweep done', 'success'); startScan(); }
+      else showToast(d.error || 'Failed', 'error');
+    });
+  };
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalMsg').textContent = browsers
+    ? 'You will be signed out of Safari/Chrome/etc. Recoverable from Trash if the files are still there.'
+    : 'Does not sign you out of websites. Clipboard is cleared immediately.';
+  document.getElementById('modalOverlay').className = 'modal-overlay show';
+}
+
+function renderProtect() {
+  var hits = currentData.protect || [];
+  var html = '<div class="main">';
+  html += '<div class="hint">This is a <b>local</b> leftover check. Root-owned LaunchDaemons (CleanMyMac Agent lives in /Library) cannot go to Trash without your <b>Mac password</b> — that dialog is required, unlike the earlier sfltool prompt. Apple XProtect still does real malware scanning.</div>';
+  html += '<div class="toolbar"><button class="exec-btn p1" onclick="runProtect()">Remove leftovers (may ask for password)</button></div>';
+  if (!hits.length) {
+    html += '<div class="empty">No known PUA leftovers flagged. XProtect remains on-device.</div></div>';
+    setContent(html); return;
+  }
+  html += '<div class="finding"><table class="row-table"><tr><th>Kind</th><th>Item</th><th>Size</th><th>Trash?</th><th>Note</th></tr>';
+  for (var i = 0; i < hits.length; i++) {
+    var h = hits[i];
+    html += '<tr class="' + (h.trashable ? 'rec-remove' : '') + '">';
+    html += '<td class="muted">' + esc(h.kind) + '</td>';
+    html += '<td><div class="name">' + esc(h.title) + '</div><div class="muted">' + esc(h.path || '') + '</div></td>';
+    html += '<td class="num">' + humanSize(h.size_bytes) + '</td>';
+    html += '<td>' + (h.needs_admin ? 'admin' : (h.trashable ? 'yes' : 'review')) + '</td>';
+    html += '<td class="muted">' + esc(h.note) + '</td></tr>';
+  }
+  html += '</table></div></div>';
+  setContent(html);
+}
+
+function runProtect() {
+  pendingAction = function() {
+    showToast('Removing known leftovers…', 'info');
+    pywebview.api.execute('localclean protect --execute --force').then(function(raw) {
+      var d = JSON.parse(raw);
+      if (d.success) { showToast('Known leftovers moved to Trash', 'success'); startScan(); }
+      else showToast(d.error || 'Failed', 'error');
+    });
+  };
+  document.getElementById('modalTitle').textContent = 'Remove CleanMyMac leftover?';
+  document.getElementById('modalMsg').textContent = 'This file is owned by root in /Library. After you confirm here, macOS will ask for your login password. Cancel that dialog and the leftover stays.';
+  document.getElementById('modalOverlay').className = 'modal-overlay show';
+}
+
+function renderAgents() {
+  var agents = currentData.agents || [];
+  var html = '<div class="main">';
+  html += '<div class="hint">These are <b>your</b> Launch Agents (~/Library/LaunchAgents). Tick what to move to Trash. Recommended leftovers are pre-checked. localclean itself cannot be removed here. Adobe/Citrix system daemons live in System Settings &rarr; Login Items — not this list.</div>';
+  if (!agents.length) {
+    html += '<div class="empty">No user Launch Agents found.</div></div>';
+    setContent(html); return;
+  }
+  html += '<div class="toolbar">';
+  html += '<button class="exec-btn p2" onclick="selectAgents(\'remove\')">Select recommended</button>';
+  html += '<button class="exec-btn" onclick="selectAgents(\'none\')">Select none</button>';
+  html += '<button class="exec-btn p1" onclick="confirmRemoveAgents()">Remove selected to Trash</button>';
+  html += '</div>';
+  html += '<div class="finding"><table class="row-table"><tr><th></th><th>Label</th><th>File</th><th>Advice</th></tr>';
+  for (var i = 0; i < agents.length; i++) {
+    var a = agents[i];
+    var rec = a.recommend === 'remove';
+    html += '<tr class="' + (rec ? 'rec-remove' : '') + '">';
+    html += '<td><input type="checkbox" class="agent-cb" data-label="' + esc(a.label) + '"' + (rec ? ' checked' : '') + (a.label.toLowerCase().indexOf('localclean') >= 0 ? ' disabled' : '') + '></td>';
+    html += '<td><div class="name">' + esc(a.label) + '</div>' + (a.loaded ? '<div class="muted">loaded</div>' : '') + '</td>';
+    html += '<td class="muted">' + esc(a.file) + '</td>';
+    html += '<td class="muted">' + (rec ? '&#10007; ' : '&#10003; ') + esc(a.note) + '</td>';
+    html += '</tr>';
+  }
+  html += '</table></div></div>';
+  setContent(html);
+}
+
+function selectAgents(mode) {
+  document.querySelectorAll('.agent-cb').forEach(function(cb) {
+    if (cb.disabled) return;
+    if (mode === 'none') cb.checked = false;
+    else {
+      var row = cb.closest('tr');
+      cb.checked = row && row.className.indexOf('rec-remove') >= 0;
+    }
+  });
+}
+
+function confirmRemoveAgents() {
+  var labels = [];
+  document.querySelectorAll('.agent-cb:checked').forEach(function(cb) {
+    labels.push(cb.getAttribute('data-label'));
+  });
+  if (!labels.length) { showToast('Nothing selected', 'info'); return; }
+  pendingAction = function() {
+    showToast('Removing ' + labels.length + ' agent(s)…', 'info');
+    pywebview.api.remove_agents(labels).then(function(raw) {
+      var d = JSON.parse(raw);
+      if (d.success) { showToast('Moved ' + d.moved + ' to Trash', 'success'); startScan(); }
+      else showToast(d.error || 'Failed', 'error');
+    });
+  };
+  document.getElementById('modalTitle').textContent = 'Remove ' + labels.length + ' Launch Agent(s)?';
+  document.getElementById('modalMsg').innerHTML = 'Plists go to Trash (recoverable). Selected:<ul>' + labels.map(function(l){ return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>';
+  document.getElementById('modalOverlay').className = 'modal-overlay show';
+}
+
+function renderApps() {
+  var apps = currentData.apps || [];
+  var html = '<div class="main">';
+  html += '<div class="hint">Installed apps in /Applications and ~/Applications. <b>Uninstall leftovers</b> removes support files, caches, and preferences — not the .app unless you tick <b>also .app</b>. Apple system apps are listed but blocked. There is no “uninstall everything” — pick one app at a time.</div>';
+  if (!apps.length) {
+    html += '<div class="empty">No apps found (or scan still collecting sizes).</div></div>';
+    setContent(html); return;
+  }
+  html += '<div class="finding" style="overflow:auto"><table class="row-table"><tr><th>App</th><th>Size</th><th>Last used</th><th></th></tr>';
+  for (var i = 0; i < apps.length; i++) {
+    var a = apps[i];
+    html += '<tr>';
+    html += '<td><div class="name">' + esc(a.name) + '</div><div class="muted">' + esc(a.bundle_id || a.path) + '</div></td>';
+    html += '<td class="num">' + humanSize(a.size_bytes) + '</td>';
+    html += '<td class="muted">' + esc(a.last_used || '—') + '</td>';
+    html += '<td style="white-space:nowrap">';
+    if (a.uninstallable) {
+      html += '<label class="muted" style="margin-right:8px"><input type="checkbox" id="alsoapp_' + i + '"> also .app</label>';
+      html += '<button class="exec-btn p2" onclick="confirmUninstall(' + i + ')">Uninstall leftovers</button>';
+    } else {
+      html += '<span class="muted">system</span>';
+    }
+    html += '</td></tr>';
+  }
+  html += '</table></div></div>';
+  setContent(html);
+}
+
+function confirmUninstall(idx) {
+  var a = (currentData.apps || [])[idx];
+  if (!a) return;
+  var also = document.getElementById('alsoapp_' + idx);
+  var alsoApp = !!(also && also.checked);
+  showToast('Scanning leftovers for ' + a.name + '…', 'info');
+  pywebview.api.preview_uninstall(a.path, alsoApp).then(function(raw) {
+    var d = JSON.parse(raw);
+    if (!d.success) { showToast(d.error || 'Failed', 'error'); return; }
+    pendingAction = function() {
+      showToast('Uninstalling ' + a.name + '…', 'info');
+      pywebview.api.uninstall_app(a.path, alsoApp).then(function(raw2) {
+        var r = JSON.parse(raw2);
+        if (r.success) { showToast(a.name + ': ' + (r.moved || 0) + ' items to Trash', 'success'); startScan(); }
+        else showToast(r.error || 'Failed', 'error');
+      });
+    };
+    var extra = alsoApp ? ' The .app bundle is included.' : ' The .app itself stays unless you ticked also .app.';
+    document.getElementById('modalTitle').textContent = 'Uninstall leftovers: ' + a.name;
+    document.getElementById('modalMsg').innerHTML = (d.count || 0) + ' items, ' + (d.size || '0') + '.' + extra +
+      '<ul>' + (d.items || []).map(function(p){ return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>';
+    document.getElementById('modalOverlay').className = 'modal-overlay show';
+  });
+}
+
+function renderFiles() {
+  var files = currentData.large_files || [];
+  var html = '<div class="main">';
+  html += '<div class="hint">Largest files in Downloads, Desktop, Documents, Movies, Pictures. External disks (BookStudio) are not listed. Tick only files you are sure you do not need — old home videos are often in here.</div>';
+  if (!files.length) {
+    html += '<div class="empty">No large/old files above the threshold.</div></div>';
+    setContent(html); return;
+  }
+  html += '<div class="toolbar"><button class="exec-btn" onclick="selectFiles(false)">Select none</button>';
+  html += '<button class="exec-btn p1" onclick="confirmTrashFiles()">Move selected to Trash</button></div>';
+  html += '<div class="finding" style="overflow:auto"><table class="row-table"><tr><th></th><th>Size</th><th>Age</th><th>Path</th></tr>';
+  for (var i = 0; i < files.length; i++) {
+    var f = files[i];
+    html += '<tr><td><input type="checkbox" class="file-cb" data-path="' + esc(f.path) + '"></td>';
+    html += '<td class="num">' + humanSize(f.size_bytes) + '</td>';
+    html += '<td class="muted">' + f.age_days + 'd</td>';
+    html += '<td class="muted" style="word-break:break-all">' + esc(f.path) + '</td></tr>';
+  }
+  html += '</table></div></div>';
+  setContent(html);
+}
+
+function selectFiles(on) {
+  document.querySelectorAll('.file-cb').forEach(function(cb) { cb.checked = !!on; });
+}
+
+function confirmTrashFiles() {
+  var paths = [];
+  document.querySelectorAll('.file-cb:checked').forEach(function(cb) { paths.push(cb.getAttribute('data-path')); });
+  if (!paths.length) { showToast('Nothing selected', 'info'); return; }
+  pendingAction = function() {
+    pywebview.api.trash_files(paths).then(function(raw) {
+      var d = JSON.parse(raw);
+      if (d.success) { showToast('Moved ' + d.moved + ' to Trash', 'success'); startScan(); }
+      else showToast(d.error || 'Failed', 'error');
+    });
+  };
+  document.getElementById('modalTitle').textContent = 'Trash ' + paths.length + ' file(s)?';
+  document.getElementById('modalMsg').innerHTML = 'Recoverable from Trash. Selected:<ul>' + paths.map(function(p){ return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>';
+  document.getElementById('modalOverlay').className = 'modal-overlay show';
+}
+
+function esc(s) {
+  return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function escJs(s) {
+  return (s || '').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+}
+
+function findingCard(f, cls, idx) {
+  var sizeHtml = f.size_bytes
+    ? '<div class="finding-size">' + humanSize(f.size_bytes) + '</div>'
+    : '<div class="finding-size muted">--</div>';
+
+  var cmd = f.command || '';
+  var listOnly = cmd.indexOf(' large') !== -1 || cmd === 'localclean memory' || cmd.indexOf('ls ') === 0 || cmd.indexOf('agents') !== -1 || cmd.indexOf(' space') !== -1;
+  var isRunnable = cmd.indexOf('localclean') === 0 && !listOnly;
+
+  var btnHtml = (isRunnable && cls !== 'p3')
+    ? '<button class="exec-btn ' + cls + '" id="btn_' + idx + '" ' +
+      'onclick="runCommand(\'' + escJs(cmd) + '\',' + idx + ',\'' + escJs(f.title) + '\')">Run</button>'
+    : '';
+
+  return '<div class="finding ' + cls + '">' +
+    '<div class="finding-info">' +
+    '<div class="finding-title">' + esc(f.title) + '</div>' +
+    (f.note    ? '<div class="finding-note">'  + esc(f.note)    + '</div>' : '') +
+    (cmd       ? '<div class="finding-cmd">'   + esc(cmd)      + '</div>' : '') +
+    '</div>' +
+    sizeHtml + btnHtml +
+    '</div>';
+}
+
+function modalCancel() {
+  document.getElementById('modalOverlay').className = 'modal-overlay';
+  pendingAction = null;
+}
+
+function modalConfirm() {
+  document.getElementById('modalOverlay').className = 'modal-overlay';
+  var fn = pendingAction;
+  pendingAction = null;
+  if (typeof fn === 'function') fn();
+}
+
+function runCommand(cmd, idx, title) {
+  pendingAction = function() { doRunCommand(cmd, idx, title); };
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalMsg').textContent =
+    'This will move files to Trash (recoverable from Trash for ~30 days).';
+  document.getElementById('modalOverlay').className = 'modal-overlay show';
+}
+
+function doRunCommand(cmd, idx, title) {
+  var btn = document.getElementById('btn_' + idx);
+  if (btn) { btn.disabled = true; btn.textContent = '...'; }
+  showToast('Running: ' + title, 'info');
+
+  pywebview.api.execute(cmd).then(function(resultStr) {
+    var data = JSON.parse(resultStr);
+    if (data.success) {
+      if (btn) { btn.textContent = 'Done'; btn.className = 'exec-btn done'; }
+      showToast(title + ' — cleaned successfully', 'success');
+    } else {
+      if (btn) { btn.disabled = false; btn.textContent = 'Run'; }
+      showToast('Error: ' + (data.error || 'Completed with issues'), 'error');
+    }
+  }).catch(function(e) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Run'; }
+    showToast('Error: ' + String(e), 'error');
+  }).finally(function() {
+    setTimeout(function() { startScan(); }, 1000);
+  });
+}
+
+function boot() {
+  if (typeof pywebview !== 'undefined' && pywebview.api) {
+    startScan();
+  } else {
+    showError('pywebview bridge not available. Try clicking SmartScan.');
+    document.getElementById('scanBtn').disabled = false;
+  }
+}
+
+window.addEventListener('pywebviewready', function() {
+  setTimeout(boot, 200);
+});
+
+setTimeout(function() {
+  if (!scanning) boot();
+}, 2500);
+</script>
+</body>
+</html>
