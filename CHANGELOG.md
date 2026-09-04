@@ -11,7 +11,17 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+### Investigated
+- Adobe Caches tile at 507.6 MB: measured live on 2026-09-04. `build_adobe_trash_plan()` total is 507.6 MB of which **507.5 MB is `~/Library/Caches/Adobe`**, specifically `Adobe/CCX Welcome` (learn 230M, stock 128M, discover_panel 128M — Photoshop `.psdt` / `.mp4` welcome assets). Extra SAFE_ADOBE_PATTERNS beyond the old two-folder check add **0.1 MB** (`com.adobe.ARMDCHelper`). The old dashboard's two folders would also total 507.5 MB *today*. The tile was empty earlier because User Application Caches cleanup had trashed `Library/Caches/Adobe*`; Creative Cloud daemons still running without Photoshop (`CCXProcess`, `Adobe Desktop Service`, `Creative Cloud Helper`, Core Sync) re-downloaded CCX Welcome (folder mtime 17:16, `settings.json` 17:33). Not silent growth from the alignment fix; the extra globs are not the 507 MB.
+- User Application Caches moving 927.6 MB → 621.5 MB (and 1.4 GB when re-measured): dashboard SmartScan is **event-driven** (button, post-Run refresh, boot). No recurring dashboard timer. `health-history.jsonl` is written every ~60s by the **menu bar** `localclean health` poll to `~/localclean/reports/` (18 KB), **not** `~/Library/Caches`. No localclean/grok/t3/pywebview cache dir under Caches. Live `du`: Caches **1.4 GB** = Claude `com.anthropic.claudefordesktop.ShipIt` **833 MB** (written seconds ago) + Adobe **508 MB** + GeoServices **75 MB**. Hundreds of MB between checks is consistent with those two background downloaders, not with this app inflating its own tile. Confirm next time with: `du -sh ~/Library/Caches ~/Library/Caches/Adobe ~/Library/Caches/com.anthropic.claudefordesktop.ShipIt`. Note: the caches tile includes Adobe, so Adobe and User Caches overlap.
+
 ### Fixed
+- SmartScan loaded CLI scanners without `[global_excludes]`. It now calls
+  `resolve_config(None)` (same as the CLI with no `--config`) and passes
+  `global_excludes` into `_scan_cli_category`, Adobe plans, languages,
+  dev tools, large files, and privacy size totals. Proved with a temp
+  `config.toml` in `tests/test_smartscan_align.py`
+  (`SmartscanHonorsConfigExcludesTests`).
 - Dashboard SmartScan and CLI `scan` used to report two different Downloads
   numbers under lookalike labels: CLI "Old Downloads" was
   `scan_old_downloads()` (entries over 50 MB; files also skip if newer than

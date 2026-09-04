@@ -73,18 +73,22 @@ def _du(path: Path) -> int:
     return run_du_size(path) or 0
 
 
-def _scan_cli_category(key: str):
-    """Same ScanResult `localclean scan` would show for this category.
+def _smartscan_excludes() -> list:
+    """Same [global_excludes] the CLI reads — no typer Context needed."""
+    from localclean.core.config import resolve_config
+    return list(resolve_config(None).global_excludes)
 
-    Does not pass global_excludes (dashboard has no config ctx). That is
-    a known gap, not part of this pass — see CHANGELOG.
+
+def _scan_cli_category(key: str):
+    """Same ScanResult `localclean scan` would show for this category,
+    including the user's configured [global_excludes].
     """
     from localclean.categories.definitions import get_category
     from localclean.core.scanner import scan_category
     cat = get_category(key)
     if not cat:
         return None
-    return scan_category(cat)
+    return scan_category(cat, global_excludes=_smartscan_excludes())
 
 
 # ── Individual scanners (run in parallel) ──────────────────────────────────
@@ -190,39 +194,32 @@ def _scan_caches() -> List[Finding]:
                 command="localclean clean --category user_caches --execute",
             ))
 
-    logs_path = Path.home() / "Library" / "Logs"
-    if logs_path.exists():
-        try:
-            from localclean.categories.definitions import get_category
-            from localclean.core.scanner import scan_aged_files
-            log_cat = get_category("user_logs")
-            size = scan_aged_files(log_cat).total_size_bytes if log_cat else _du(logs_path)
-        except Exception:
-            size = _du(logs_path)
-        if size > 200 * 1024 * 1024:
-            findings.append(Finding(
-                title="User Logs",
-                priority=Priority.P1,
-                size_bytes=size,
-                note="Logs older than 7 days. Newer logs are kept for debugging.",
-                command="localclean clean --category user_logs --execute",
-                auto_executable=True,
-            ))
-        elif size > 50 * 1024 * 1024:
-            findings.append(Finding(
-                title="User Logs",
-                priority=Priority.P2,
-                size_bytes=size,
-                note="Older-than-7-day logs only. Live logs stay.",
-                command="localclean clean --category user_logs --execute",
-            ))
-        elif size > 0:
-            findings.append(Finding(
-                title="User Logs",
-                priority=Priority.P3,
-                size_bytes=size,
-                note="Most of Library/Logs is from the last 7 days (kept on purpose).",
-            ))
+    logs = _scan_cli_category("user_logs")
+    size = logs.total_size_bytes if logs else 0
+    if size > 200 * 1024 * 1024:
+        findings.append(Finding(
+            title="User Logs",
+            priority=Priority.P1,
+            size_bytes=size,
+            note="Logs older than 7 days. Newer logs are kept for debugging.",
+            command="localclean clean --category user_logs --execute",
+            auto_executable=True,
+        ))
+    elif size > 50 * 1024 * 1024:
+        findings.append(Finding(
+            title="User Logs",
+            priority=Priority.P2,
+            size_bytes=size,
+            note="Older-than-7-day logs only. Live logs stay.",
+            command="localclean clean --category user_logs --execute",
+        ))
+    elif size > 0:
+        findings.append(Finding(
+            title="User Logs",
+            priority=Priority.P3,
+            size_bytes=size,
+            note="Most of Library/Logs is from the last 7 days (kept on purpose).",
+        ))
 
     return findings
 
@@ -232,7 +229,7 @@ def _scan_adobe() -> List[Finding]:
     findings = []
     try:
         from localclean.categories.adobe import build_adobe_trash_plan
-        plan = build_adobe_trash_plan()
+        plan = build_adobe_trash_plan(excludes=_smartscan_excludes())
         total = sum(i.size_bytes for i in plan)
     except Exception:
         return findings
@@ -358,7 +355,7 @@ def _scan_languages(quiet: bool = False) -> List[Finding]:
     findings = []
     try:
         from localclean.categories.language_files import scan_language_files
-        result = scan_language_files(quiet=quiet)
+        result = scan_language_files(quiet=quiet, excludes=_smartscan_excludes())
         if result.total_size > 10 * 1024 * 1024:
             findings.append(Finding(
                 title=f"Unused language files ({result.app_count} apps)",
@@ -385,7 +382,7 @@ def _scan_dev_tools() -> List[Finding]:
     findings = []
     try:
         from localclean.categories.dev_tools import scan_dev_tools
-        result = scan_dev_tools()
+        result = scan_dev_tools(excludes=_smartscan_excludes())
 
         # Clearable caches
         if result.total_clearable > 20 * 1024 * 1024:  # >20 MB
@@ -509,7 +506,10 @@ def _scan_large_files() -> List[Finding]:
     findings = []
     try:
         from localclean.categories.large_files import scan_large_files
-        result = scan_large_files(min_size_mb=100, min_age_days=30, include_volumes=False, max_hits=20)
+        result = scan_large_files(
+            min_size_mb=100, min_age_days=30, include_volumes=False, max_hits=20,
+            excludes=_smartscan_excludes(),
+        )
         if result.total_bytes > 500 * 1024 * 1024:
             findings.append(Finding(
                 title=f"Large/old files ({len(result.hits)} items)",
@@ -527,8 +527,13 @@ def _scan_privacy() -> List[Finding]:
     findings = []
     try:
         from localclean.categories.privacy import collect_privacy_targets
+        from localclean.core.scanner import _matches_exclude
+        ex = _smartscan_excludes()
         safe = [t for t in collect_privacy_targets(include_browsers=False) if t.group == "safe"]
-        total = sum(t.size_bytes for t in safe)
+        total = sum(
+            t.size_bytes for t in safe
+            if not t.paths or not all(_matches_exclude(p, ex) for p in t.paths)
+        )
         if total > 5 * 1024 * 1024:
             findings.append(Finding(
                 title="Privacy sweep (safe group)",

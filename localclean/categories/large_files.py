@@ -104,7 +104,10 @@ def scan_large_files(
     min_age_days: int = 0,
     include_volumes: bool = False,
     max_hits: int = 80,
+    excludes: Optional[Iterable[str]] = None,
 ) -> LargeFilesResult:
+    from localclean.core.scanner import _matches_exclude
+
     result = LargeFilesResult()
     min_bytes = min_size_mb * 1024 * 1024
     cutoff = time.time() - (min_age_days * 86400) if min_age_days else 0
@@ -133,6 +136,8 @@ def scan_large_files(
                 ]
                 for fname in filenames:
                     fp = pdir / fname
+                    if _matches_exclude(fp, excludes) or _matches_exclude(pdir, excludes):
+                        continue
                     try:
                         st = fp.stat()
                     except (OSError, PermissionError):
