@@ -24,10 +24,24 @@ To run at login (recommended):
     See instructions at the bottom of this file.
 """
 
-import subprocess
 import re
+import subprocess
+import sys
 import threading
 from pathlib import Path
+
+_PROJECT_DIR = Path(__file__).resolve().parent.parent
+if str(_PROJECT_DIR) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_DIR))
+
+from localclean.menubar_actions import (
+    adobe_caches_command,
+    agents_command,
+    browser_caches_command,
+    diagnostics_command,
+    memory_relief_command,
+    smooth_command,
+)
 
 import rumps
 
@@ -185,6 +199,7 @@ class LocalCleanMenubar(rumps.App):
         # Other quick actions
         menu_items.append(rumps.MenuItem("Other Actions:"))
         menu_items.append(rumps.MenuItem("   ✨ Full Smoothness Tune", callback=self.run_smooth))
+        menu_items.append(rumps.MenuItem("   🧠 Relieve memory pressure", callback=self.run_memory_relief))
         menu_items.append(rumps.MenuItem("   🔍 Full Diagnostics", callback=self.open_diagnostics))
         menu_items.append(rumps.MenuItem("   ⚙️ Review Launch Agents", callback=self.run_agents))
 
@@ -235,31 +250,23 @@ class LocalCleanMenubar(rumps.App):
                 rumps.alert(title="Dashboard Error", message=str(e))
         threading.Thread(target=_launch, daemon=True).start()
 
-    def run_full_check(self, _):
-        self._open_in_terminal("localclean check")
-
     def run_smooth(self, _):
-        self._open_in_terminal("localclean smooth --execute")
+        self._open_in_terminal(smooth_command())
 
     def run_memory_relief(self, _):
-        self._open_in_terminal("localclean memory --relieve")
+        self._open_in_terminal(memory_relief_command())
 
     def run_agents(self, _):
-        self._open_in_terminal("localclean agents")
+        self._open_in_terminal(agents_command())
 
     def open_diagnostics(self, _):
-        self._open_in_terminal("localclean diagnostics")
+        self._open_in_terminal(diagnostics_command())
 
-    # These two still use the old helper for now (they are lighter)
-    # If you want them in Terminal too, we can change them easily.
-
-    # === New specific cache actions the user asked for ===
     def run_browser_caches(self, _):
-        # Open Terminal with the safe command so it doesn't freeze the menu bar
-        self._open_in_terminal("localclean memory --relieve   # or clean --category browser_caches")
+        self._open_in_terminal(browser_caches_command())
 
     def run_adobe_caches(self, _):
-        self._open_in_terminal("localclean maintain --tasks adobe --execute")
+        self._open_in_terminal(adobe_caches_command())
 
     def _open_in_terminal(self, command: str):
         """
@@ -292,7 +299,7 @@ class LocalCleanMenubar(rumps.App):
     # Helpers
     # ------------------------------------------------------------------
     def _get_project_dir(self) -> str:
-        return str(Path(__file__).resolve().parent.parent)
+        return str(_PROJECT_DIR)
 
     def quit_app(self, _):
         rumps.quit_application()

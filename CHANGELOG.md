@@ -11,6 +11,21 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+### Fixed
+- Menu bar "Safari / Chrome / Browser caches" ran `localclean memory --relieve`
+  (a general RAM-pressure purge) with the real command left as a trailing
+  `#` comment that never executed. It now runs
+  `localclean clean --category browser_caches --execute`. One-click
+  `--execute` matches the Adobe item on the same menu (`maintain --tasks
+  adobe --execute`): both are low-risk, send2trash, no separate dry-run
+  from this path. `run_full_check` (`localclean check`) was removed — `check`
+  is an alias of `diagnostics`, already wired as "Full Diagnostics".
+  `run_memory_relief` is now a real "Relieve memory pressure" item
+  (`memory --relieve --execute`): distinct from the browser/Adobe tiles
+  and from Smooth (fonts + Launch Services + relief + agent review).
+  Command strings live in `localclean/menubar_actions.py` so tests do not
+  need rumps. Regression: `tests/test_menubar_actions.py`.
+
 ## [0.2.0] - 2026-09-04
 
 ### Investigated
