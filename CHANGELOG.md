@@ -12,6 +12,15 @@ correspond to git tags (`git tag`), not to copies of files.
 ## [Unreleased]
 
 ### Fixed
+- Exclude matching missed a real macOS quirk: `/tmp` and `/var` are symlinks
+  to `/private/tmp` and `/private/var`, so resolving a scanned path (for
+  accurate `du` sizing) could rewrite it to a form that no longer matched an
+  exclude pattern written the natural way. Caught by actually running the
+  test suite on macOS (not just in a Linux sandbox) — `scan_simple_directory`
+  now checks both the resolved and as-configured forms of each path. Also
+  fixed a related edge case in the exclude matcher's multi-segment fallback
+  (`Path(core).parts` instead of a raw "/".split()). New regression test:
+  `ScanSimpleDirectorySymlinkExcludeTests`.
 - `global_excludes` and per-category exclude patterns (documented in
   `README.md` and `config.example.toml`) were accepted by every scanner
   function but never actually applied anywhere, and the `clean` command

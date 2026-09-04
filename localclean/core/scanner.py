@@ -81,7 +81,7 @@ def _matches_exclude(path: Path, patterns) -> bool:
             if any(fnmatch.fnmatch(part, core) for part in parts):
                 return True
         else:
-            core_parts = core.split("/")
+            core_parts = Path(core).parts
             n = len(core_parts)
             for i in range(len(parts) - n + 1):
                 if all(fnmatch.fnmatch(parts[i + j], core_parts[j]) for j in range(n)):
@@ -216,10 +216,15 @@ def scan_simple_directory(cat: Category, excludes: Iterable[str]) -> ScanResult:
     result = ScanResult(category=cat)
 
     for raw_path in cat.target_paths:
-        p = expand_path(raw_path)
+        raw_expanded = Path(raw_path).expanduser()
+        p = raw_expanded.resolve()
         if not p.exists():
             continue
-        if _matches_exclude(p, excludes):
+        # Check both forms: on macOS /tmp and /var are themselves symlinks to
+        # /private/tmp and /private/var, so .resolve() can rewrite a path a
+        # user's exclude pattern was written against. Matching only the
+        # resolved form silently misses excludes written the natural way.
+        if _matches_exclude(raw_expanded, excludes) or _matches_exclude(p, excludes):
             result.skipped_by_exclude += 1
             continue
         try:

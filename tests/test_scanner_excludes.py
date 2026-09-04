@@ -93,6 +93,36 @@ class ScanSimpleDirectoryExcludeTests(unittest.TestCase):
             self.assertEqual(result.skipped_by_exclude, 1)
 
 
+class ScanSimpleDirectorySymlinkExcludeTests(unittest.TestCase):
+    def test_matches_exclude_written_against_the_unresolved_path(self):
+        # Regression test for a real failure found by running the suite on
+        # actual macOS: .resolve() rewrites /tmp -> /private/tmp and
+        # /var -> /private/var, so a path the scanner actually checks can
+        # differ from the same path exactly as a user wrote it in an exclude
+        # pattern. Reproduced here with our own symlink so it's deterministic
+        # on any OS, not dependent on macOS's specific /tmp layout.
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            real_root = Path(tmp) / "real"
+            real_root.mkdir()
+            alias_root = Path(tmp) / "alias"
+            alias_root.symlink_to(real_root, target_is_directory=True)
+
+            # As a user would configure/paste it: the alias (unresolved) path.
+            target = alias_root / "Caches"
+            (real_root / "Caches").mkdir()
+            (real_root / "Caches" / "pad.bin").write_bytes(b"0" * (1024 * 1024))
+
+            cat = Category(
+                key="user_caches", name="x", description="x", risk=RiskLevel.LOW,
+                target_paths=[str(target)],
+            )
+            result = scan_simple_directory(cat, excludes=[str(target)])
+            self.assertEqual(result.total_size_bytes, 0)
+            self.assertEqual(len(result.items), 0)
+
+
 class ScanOldDownloadsExcludeTests(unittest.TestCase):
     def test_skips_excluded_entry(self):
         import tempfile
