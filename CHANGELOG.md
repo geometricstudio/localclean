@@ -11,6 +11,34 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-10-22
+
+### Fixed
+- macOS 27 support (reviewed on 27.0.1, build 26A434). The Background Items
+  hint in `doctor` was gated on `macos_name == "Tahoe"`, which is blank on 27, so
+  it silently disappeared. Checks are now numeric (`macos_major() >= 26`).
+  The macOS 27 marketing name is deliberately left blank until confirmed.
+  "Tahoe" wording in user-facing text is now version-neutral, and stale claims
+  that `sfltool dumpbtm` asks for a password were removed (it runs unprivileged).
+- Dashboard header and launch log were hard-coded to "v2.4"; they now show
+  `localclean.__version__`.
+
+### Changed
+- `ubinary` is opt-in: `--execute` alone stays report-only and modifying apps
+  needs `--modify-apps`. Thinning replaces each app's code signature with an
+  ad-hoc one, which can break hardened-runtime apps, keychain/iCloud
+  entitlements and in-app updaters; the help and confirmation text now say so.
+- `ubinary` checks the `codesign` result. It keeps a copy of the original
+  binary and restores it if the re-sign fails or times out (previously the
+  return code was ignored and the app was left thinned and unsigned).
+- `read_btm` returns an error when `sfltool dumpbtm` prints output that parses
+  to zero items, instead of reporting "0 enabled / 0 total".
+
+### Tests
+- Added `tests/test_ubinary.py` (codesign failure restores the original,
+  success keeps the thinned binary, dumpbtm zero-items guard) and macOS 27 /
+  `macos_major` cases in `tests/test_machine.py`.
+
 ## [0.2.1] - 2026-09-04
 
 ### Fixed
