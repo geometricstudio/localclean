@@ -113,6 +113,9 @@ def read_btm(timeout: int = 25) -> BtmReport:
 
     report.raw_available = True
     report.items = parse_dumpbtm(r.stdout)
+    if not report.items and r.stdout.strip():
+        report.error = "sfltool output not recognised (parsed 0 items); format may have changed"
+        report.raw_available = False
     return report
 
 

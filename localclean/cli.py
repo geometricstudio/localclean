@@ -1189,6 +1189,10 @@ def ubinary(
         False, "--execute", "-x",
         help="Actually strip Intel slices. Without this, shows what would be changed (dry-run).",
     ),
+    modify_apps: bool = typer.Option(
+        False, "--modify-apps",
+        help="Required with --execute. Thinning replaces each app's code signature with an ad-hoc one.",
+    ),
     use_sudo: bool = typer.Option(
         False, "--sudo",
         help="Use sudo for file operations (required for /Applications on most Macs).",
@@ -1212,13 +1216,15 @@ def ubinary(
     On Apple Silicon every fat app ships with ARM64 (what your M2 runs) and
     x86_64 (Intel code — dead weight). This command finds and removes the Intel
     slice using macOS's built-in `lipo` tool, then re-signs with an ad-hoc
-    signature so Gatekeeper stays happy.
+    signature. Report-only unless you pass both --execute and --modify-apps.
 
     [bold]Safety guarantees:[/]
     - App Store apps are [bold red]always skipped[/] (receipt file detected)
     - SIP-protected system paths are always skipped
     - Each binary is verified before the original is replaced
-    - Re-signed automatically with `codesign --force --sign -`
+    - Re-signed with `codesign --force --sign -`; if that fails the original is restored
+    - [bold red]The developer signature is lost[/]: hardened-runtime apps, keychain/iCloud
+      entitlements and Sparkle-style updaters can break. Time Machine is the only undo.
     - Full report saved to ~/localclean/reports/
 
     [bold]Typical saving: 2-10 GB[/] depending on apps installed.
@@ -1226,7 +1232,7 @@ def ubinary(
     [dim]Examples:[/]
         [dim]localclean ubinary                  # Scan + preview (safe)[/]
         [dim]localclean ubinary --frameworks     # Include bundled frameworks[/]
-        [dim]localclean ubinary --execute        # Actually thin the binaries[/]
+        [dim]localclean ubinary --execute --modify-apps --sudo   # Actually thin (risky)[/]
     """
     from localclean.categories.universal_binaries import (
         scan_universal_binaries,
@@ -1236,6 +1242,13 @@ def ubinary(
         _human_size,
     )
     from rich.prompt import Confirm
+
+    if execute and not modify_apps:
+        rprint(
+            "[yellow]--execute alone does not modify apps. Thinning replaces each app's code "
+            "signature; add --modify-apps to proceed. Running report-only.[/]"
+        )
+        execute = False
 
     console.print(
         Panel.fit(
@@ -1274,7 +1287,7 @@ def ubinary(
     if not execute:
         rprint(
             "\n[dim]This was a dry-run scan. No changes were made.[/]\n"
-            "[dim]Add [bold]--execute --sudo[/] when you're ready to strip Intel slices.[/]\n"
+            "[dim]Add [bold]--execute --modify-apps --sudo[/] only if you accept losing app signatures.[/]\n"
             "[dim]Tip: Time Machine backup recommended before executing.[/]"
         )
         results = execute_thinning(candidates, dry_run=True)
@@ -1286,7 +1299,9 @@ def ubinary(
     sudo_note = " [bold](sudo mode — you may be prompted for your password)[/]" if use_sudo else ""
     rprint(
         f"\n[bold yellow]You are about to modify app binaries on disk.{sudo_note}[/]\n"
-        "This is safe (ad-hoc re-signing applied) but:\n"
+        "Each app is re-signed ad-hoc, which REPLACES the developer signature:\n"
+        "  - Hardened-runtime apps, keychain/iCloud entitlements and in-app updaters may break\n"
+        "  - If re-signing fails the original binary is restored; otherwise there is no undo\n"
         "  - Time Machine backup recommended before proceeding\n"
         "  - App Store apps are already excluded automatically\n"
         f"  - {len(candidates)} binaries across {len({c.app_name for c in candidates})} apps will be thinned\n"

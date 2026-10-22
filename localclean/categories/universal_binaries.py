@@ -14,10 +14,12 @@ Safety model
 - App Store apps are ALWAYS skipped (receipt file present — modifying breaks them)
 - SIP-protected system paths are ALWAYS skipped
 - After thinning, each binary is re-signed with an ad-hoc signature
-  (`codesign --force --sign -`) so macOS Gatekeeper continues to accept it
+  (`codesign --force --sign -`). This REPLACES the developer's signature, so
+  the app's seal and Team ID are lost; if the re-sign fails the original is restored
+- Opt-in only: the CLI requires --execute AND --modify-apps
 - Results logged in the standard localclean report format
 - NOT a send2trash operation — lipo modifies files in-place
-  Time Machine provides the safety net for reverting
+  Time Machine is the only undo once a thinning has succeeded
 
 What we target
 --------------
@@ -36,6 +38,7 @@ What we deliberately skip
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -383,6 +386,29 @@ def _safe_unlink(path: Path, use_sudo: bool = False) -> None:
     except PermissionError:
         if use_sudo:
             subprocess.run(["sudo", "rm", "-f", str(path)], capture_output=True)
+def _install_file(src: Path, dst: Path, use_sudo: bool) -> str:
+    """Move src over dst. Returns an error message, or "" on success."""
+    if use_sudo:
+        stage_path = Path("/tmp") / (dst.name + ".lc_stage")
+        _safe_unlink(stage_path, use_sudo=True)
+        cp_result = subprocess.run(
+            ["sudo", "cp", str(src), str(stage_path)],
+            capture_output=True, timeout=30,
+        )
+        if cp_result.returncode != 0:
+            return "sudo cp failed"
+        mv_result = subprocess.run(
+            ["sudo", "mv", str(stage_path), str(dst)],
+            capture_output=True, timeout=30,
+        )
+        if mv_result.returncode != 0:
+            _safe_unlink(stage_path, use_sudo)
+            return "sudo mv failed"
+        return ""
+    os.replace(str(src), str(dst))
+    return ""
+
+
 def _thin_binary(binary_path: Path, use_sudo: bool = False) -> Tuple[bool, int, str]:
     """
     Strip x86_64 slice using lipo, then re-sign with ad-hoc signature.
@@ -443,37 +469,45 @@ def _thin_binary(binary_path: Path, use_sudo: bool = False) -> Tuple[bool, int, 
         orig_mode = binary_path.stat().st_mode
         tmp_path.chmod(orig_mode)
 
-        # Step 4: Replace original with thinned binary
-        if use_sudo:
-            stage_path = Path("/tmp") / (binary_path.name + ".lc_stage")
-            _safe_unlink(stage_path, use_sudo=True)  # clean stale stage
-            cp_result = subprocess.run(
-                ["sudo", "cp", str(tmp_path), str(stage_path)],
-                capture_output=True, timeout=30,
-            )
-            if cp_result.returncode != 0:
-                _safe_unlink(tmp_path, use_sudo)
-                return False, 0, "sudo cp failed"
-            mv_result = subprocess.run(
-                ["sudo", "mv", str(stage_path), str(binary_path)],
-                capture_output=True, timeout=30,
-            )
-            if mv_result.returncode != 0:
-                _safe_unlink(tmp_path, use_sudo)
-                _safe_unlink(stage_path, use_sudo)
-                return False, 0, "sudo mv failed"
-        else:
-            os.replace(str(tmp_path), str(binary_path))
+        # Step 4: Keep a copy of the original so a failed re-sign can be undone
+        backup_path = Path("/tmp") / (binary_path.name + ".lc_orig_backup")
+        _safe_unlink(backup_path, use_sudo=True)
+        shutil.copy2(str(binary_path), str(backup_path))
+
+        # Step 5: Replace original with thinned binary
+        err = _install_file(tmp_path, binary_path, use_sudo)
+        if err:
+            _safe_unlink(tmp_path, use_sudo)
+            _safe_unlink(backup_path, use_sudo)
+            return False, 0, err
 
         _safe_unlink(tmp_path, use_sudo)
 
-        # Step 5: Re-sign with ad-hoc signature
+        # Step 6: Re-sign with ad-hoc signature; undo the thinning if that fails
         codesign_cmd = sudo_prefix + [
             "codesign", "--force", "--sign", "-",
             "--preserve-metadata=entitlements", str(binary_path)
         ]
-        subprocess.run(codesign_cmd, capture_output=True, timeout=30)
+        try:
+            sign = subprocess.run(
+                codesign_cmd, capture_output=True, text=True, timeout=30,
+            )
+            sign_err = "" if sign.returncode == 0 else (
+                sign.stderr.strip() or f"exit {sign.returncode}"
+            )
+        except subprocess.TimeoutExpired:
+            sign_err = "timed out"
+        if sign_err:
+            restore_err = _install_file(backup_path, binary_path, use_sudo)
+            if restore_err:
+                return False, 0, (
+                    f"codesign failed ({sign_err}) and restore failed ({restore_err}); "
+                    f"original saved at {backup_path}"
+                )
+            _safe_unlink(backup_path, use_sudo)
+            return False, 0, f"codesign failed ({sign_err}) — original restored"
 
+        _safe_unlink(backup_path, use_sudo)
         new_size = binary_path.stat().st_size
         return True, max(0, original_size - new_size), ""
 
