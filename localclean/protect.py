@@ -101,7 +101,7 @@ def _xprotect_version() -> str:
                     return str(ver)
             except Exception:
                 continue
-    # XProtect payloads version (Tahoe)
+    # XProtect payloads version (macOS 26+)
     xp = Path("/var/protected/trustd/private/XProtect.bundle/Contents/Info.plist")
     if xp.exists():
         try:

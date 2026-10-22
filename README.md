@@ -31,7 +31,7 @@ Cleaning tools are dangerous when done wrong. This project follows strict princi
 - Memory scored from **swap + compressor** (not Apple's "free %" which looks fine while a 16 GB Mini is already swapping)
 - Load compared to core count (M2 Pro = 10 cores; a load of 2.5 is not a warning)
 - RAM advisor: Chrome / Adobe / Figma / LM Studio / Citrix grouped by cost
-- Tahoe Background Items via `sfltool dumpbtm` (the old login-items API is gone)
+- Background Items (macOS 26+) via `sfltool dumpbtm` (the old login-items API is gone)
 - Power & sleep behavior (external drives like BookStudio)
 - `localclean large` — large & old files in home folders; USB volumes are opt-in
 
@@ -137,11 +137,11 @@ The tool is already very useful in its current state for both junk removal and p
 
 localclean check                  # Full safe diagnostics + Health Score + Recommendations
 localclean health                 # Same thing (shorter name)
-localclean doctor                 # This Mac (chip, RAM, Tahoe version) + Full Disk Access
+localclean doctor                 # This Mac (chip, RAM, macOS version) + Full Disk Access
 localclean memory                 # Swap/compressor + per-app RAM advisor (16 GB)
 localclean large                  # Large & old files (home folders; --volumes for USB)
 localclean smooth                 # Safe, explicit actions for perceived smoothness
-localclean agents                 # Launch Agents + Tahoe Background Items
+localclean agents                 # Launch Agents + Background Items
 localclean privacy                # Recents, saved windows, Quick Look, clipboard
 localclean privacy --browsers     # Also cookies/history (signs you out)
 localclean protect                # Local PUA leftovers + XProtect status (not cloud AV)

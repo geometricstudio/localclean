@@ -171,7 +171,7 @@ def try_list_login_items() -> List[str]:
     items = []
     # Method 1: sfltool (often works)
     try:
-        # Tahoe 26 removed dump-login-items. Prefer dumpbtm; keep this
+        # macOS 26 removed dump-login-items. Prefer dumpbtm; keep this
         # call so older macOS still works, then fall through.
         out = subprocess.run(
             ["sfltool", "dump-login-items"],

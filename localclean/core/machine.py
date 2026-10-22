@@ -1,7 +1,7 @@
 """
 Machine profile and truthful health metrics for this Mac.
 
-Tuned for Apple Silicon Mac mini (especially 16 GB M2 Pro on macOS Tahoe).
+Tuned for Apple Silicon Mac mini (especially 16 GB M2 Pro on macOS 26+).
 Apple's `memory_pressure` "free percentage" counts reclaimable pages as free,
 so a 16 GB machine can report 50%+ free while already swapping. We score
 swap + compressor occupancy instead.
@@ -91,6 +91,13 @@ def _sw_vers() -> Tuple[str, str, str]:
     except Exception:
         pass
     return product, version, build
+
+
+def macos_major(version: str) -> int:
+    try:
+        return int(version.split(".")[0])
+    except (ValueError, AttributeError):
+        return 0
 
 
 def macos_marketing_name(version: str) -> str:

@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from localclean.core.machine import (
     _parse_bytes_from_sysctl_swap,
+    macos_major,
     macos_marketing_name,
     read_load,
 )
@@ -22,6 +23,15 @@ class MachineTests(unittest.TestCase):
     def test_tahoe_name(self):
         self.assertEqual(macos_marketing_name("26.6.2"), "Tahoe")
         self.assertEqual(macos_marketing_name("15.4"), "Sequoia")
+
+    def test_macos_27_has_no_marketing_name_yet(self):
+        self.assertEqual(macos_marketing_name("27.0.1"), "")
+
+    def test_macos_major(self):
+        self.assertEqual(macos_major("27.0.1"), 27)
+        self.assertEqual(macos_major("15.4"), 15)
+        self.assertEqual(macos_major(""), 0)
+        self.assertEqual(macos_major("garbage"), 0)
 
     def test_dumpbtm_skips_developer_parents(self):
         sample = """

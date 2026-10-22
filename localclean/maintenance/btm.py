@@ -1,7 +1,7 @@
 """
-Tahoe Background Task Management (sfltool dumpbtm).
+Background Task Management (sfltool dumpbtm), macOS 26+.
 
-`sfltool dump-login-items` was removed in macOS Tahoe. Background Items,
+`sfltool dump-login-items` was removed in macOS 26. Background Items,
 login items, and SMAppService helpers now live in dumpbtm.
 We list them. We never auto-disable SMAppService items (System Settings).
 """
@@ -121,7 +121,7 @@ def summarize_btm(report: BtmReport, limit: int = 12) -> str:
         return f"Background Items: could not read ({report.error})"
     enabled = report.enabled
     lines = [
-        f"Background Items (Tahoe dumpbtm): {len(enabled)} enabled / {len(report.items)} total",
+        f"Background Items (dumpbtm): {len(enabled)} enabled / {len(report.items)} total",
     ]
     leftovers = report.leftover_hints
     if leftovers:

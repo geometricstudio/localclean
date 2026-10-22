@@ -34,7 +34,7 @@ from localclean.categories.definitions import (
 from localclean.core.config import AppConfig, resolve_config
 from localclean.core.scanner import ScanResult, scan_category, human_size, _matches_exclude
 from localclean.core.executor import TrashItem, execute_trash_plan, human_size as exec_human_size
-from localclean.core.machine import human_bytes, profile_label
+from localclean.core.machine import human_bytes, macos_major, profile_label
 from localclean.maintenance.runner import run_maintenance
 from localclean.maintenance.tasks import list_tasks, Safety
 
@@ -410,8 +410,8 @@ def doctor(ctx: typer.Context):
     rprint("\n[bold]For best results:[/]")
     rprint("  System Settings → Privacy & Security → Full Disk Access")
     rprint("  Add the Python from your localclean venv (or a small .command launcher)")
-    if profile.macos_name == "Tahoe":
-        rprint("  [dim]Tahoe Background Items: System Settings → Login Items, or localclean agents --btm[/]")
+    if macos_major(profile.macos_version) >= 26:
+        rprint("  [dim]Background Items: System Settings → Login Items, or localclean agents --btm[/]")
 
 
 @app.command()
@@ -594,8 +594,8 @@ def diagnostics(ctx: typer.Context):
     # SECTION 3: RECOMMENDED ACTIONS (BEFORE EXECUTE)
     # ============================================
     rprint(
-        "\n[dim]Tahoe Background Items (Adobe GC, leftover CleanMyMac, etc.) "
-        "need an admin prompt — not scanned here. "
+        "\n[dim]Background Items (Adobe GC, leftover CleanMyMac, etc.) "
+        "are not scanned here. "
         "Review in System Settings → General → Login Items & Extensions, "
         "or run: localclean agents --btm[/]"
     )
@@ -610,7 +610,7 @@ def diagnostics(ctx: typer.Context):
         "   localclean memory --relieve --execute\n\n"
         "3. Large & old files (Downloads/Desktop/Documents):\n"
         "   localclean large\n\n"
-        "4. Review Launch Agents + Tahoe Background Items:\n"
+        "4. Review Launch Agents + Background Items:\n"
         "   localclean agents\n\n"
         "5. Smoothness tune (fonts + Launch Services, no agent wipe):\n"
         "   localclean smooth\n\n"
@@ -944,7 +944,7 @@ def agents(
     execute: bool = typer.Option(False, "--execute", "-x", help="Interactively select and remove LaunchAgent plists."),
     btm: bool = typer.Option(
         False, "--btm",
-        help="Also list Tahoe Background Items via sfltool dumpbtm (macOS will ask for your password).",
+        help="Also list Background Items via sfltool dumpbtm.",
     ),
 ):
     """
@@ -955,8 +955,8 @@ def agents(
     All removals go to Trash (recoverable).
 
     Examples:
-        localclean agents              # List + recommendations (safe, no password)
-        localclean agents --btm        # Also dump Tahoe Background Items (password prompt)
+        localclean agents              # List + recommendations (safe)
+        localclean agents --btm        # Also dump Background Items (sfltool dumpbtm)
         localclean agents --execute    # Interactive selection, then remove chosen ones
     """
     from localclean.maintenance.agents import list_user_launch_agents, build_launch_agents_trash_plan, try_list_login_items
@@ -1013,7 +1013,7 @@ def agents(
         border_style="magenta",
     ))
 
-    # ── Tahoe Background Items (opt-in: dumpbtm asks for the login password)
+    # ── Background Items (opt-in: sfltool dumpbtm)
     if btm:
         try:
             from localclean.maintenance.btm import read_btm
@@ -1022,7 +1022,7 @@ def agents(
                 rprint(f"\n[dim]Background Items: {report.error}[/]")
             else:
                 rprint(
-                    f"\n[bold]Tahoe Background Items:[/] "
+                    f"\n[bold]Background Items:[/] "
                     f"{len(report.enabled)} enabled / {len(report.items)} total  "
                     f"[dim](System Settings → General → Login Items & Extensions)[/]"
                 )
@@ -1037,8 +1037,7 @@ def agents(
             rprint(f"\n[dim]Background Items unavailable: {e}[/]")
     else:
         rprint(
-            "\n[dim]Tahoe Background Items are not scanned automatically "
-            "(sfltool dumpbtm asks for your password). "
+            "\n[dim]Background Items are not scanned automatically. "
             "Open System Settings → General → Login Items & Extensions, "
             "or run: localclean agents --btm[/]"
         )
