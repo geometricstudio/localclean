@@ -297,12 +297,14 @@ def launch_dashboard(width: int = 980, height: int = 820):
         print(f"dashboard.html not found at: {HTML_FILE}")
         sys.exit(1)
 
+    from localclean import __version__
+
     api    = DashboardApi()
-    _log("=== Dashboard launched (v2.4) ===")
+    _log(f"=== Dashboard launched (v{__version__}) ===")
 
     # Read HTML at runtime and pass as html= — avoids WebKit file:// caching
     # serving stale versions of dashboard.html after edits
-    html_content = HTML_FILE.read_text(encoding="utf-8")
+    html_content = HTML_FILE.read_text(encoding="utf-8").replace("__LC_VERSION__", __version__)
 
     window = webview.create_window(
         title="localclean",
