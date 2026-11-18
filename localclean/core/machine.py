@@ -405,15 +405,106 @@ def uptime_days() -> Optional[int]:
         return None
 
 
-def sleep_blockers() -> int:
+# Assertion types that keep the Mac awake when you walk away. Display-only
+# and "user is active" assertions are left out: they end on their own.
+_BLOCKING_TYPES = {
+    "PreventUserIdleSystemSleep", "PreventSystemSleep", "NoIdleSleepAssertion", "ExternalMedia",
+}
+_PROC_LINE = re.compile(
+    r"^\s*pid (\d+)\((.+?)\): \[0x[0-9a-fA-F]+\] (\d+):(\d+):(\d+) (\w+) named: \"(.*?)\"")
+_CREATED_FOR = re.compile(r"Created for PID: (\d+)")
+_BUNDLE = re.compile(r"application\.([A-Za-z0-9_.-]+?)\.\d")
+
+
+@dataclass
+class SleepBlocker:
+    label: str        # what the menu shows, e.g. "External drive mounted"
+    kind: str         # assertion type
+    owner: str        # process that holds it
+    age_s: int        # how long it has been held
+    pid: int = 0      # process it was created for (0 = the owner itself)
+
+
+def parse_assertions(text: str, name_for_pid=None, min_age_s: int = 60) -> List[SleepBlocker]:
+    """`pmset -g assertions` → what is really keeping the Mac awake.
+
+    Reads the per-process section only (the system-wide table lists every
+    type, including ones at 0). Skips powerd's "while display is on"
+    assertion (ends when the display sleeps) and anything younger than
+    `min_age_s` (momentary network/app tasks). `name_for_pid(pid)` names the
+    app an assertion was created for; defaults to no lookup.
+    """
+    lines = text.splitlines()
+    out: List[SleepBlocker] = []
+    seen = set()
+    for i, line in enumerate(lines):
+        m = _PROC_LINE.match(line)
+        if not m:
+            continue
+        _pid, owner, h, mi, sec, kind, name = m.groups()
+        if kind not in _BLOCKING_TYPES:
+            continue
+        if owner == "powerd" and "display is on" in name:
+            continue
+        age = int(h) * 3600 + int(mi) * 60 + int(sec)
+        if age < min_age_s:
+            continue
+        # Continuation lines (tab-indented) belong to this assertion.
+        extra = []
+        for nxt in lines[i + 1:]:
+            if nxt.startswith("\t") or nxt.startswith("        "):
+                extra.append(nxt)
+            else:
+                break
+        extra_text = "\n".join(extra)
+        cm = _CREATED_FOR.search(extra_text)
+        for_pid = int(cm.group(1)) if cm else 0
+        for_name = (name_for_pid(for_pid) if (for_pid and name_for_pid) else "") or ""
+
+        if kind == "ExternalMedia":
+            label = "External drive mounted"
+        elif owner == "coreaudiod" and "audio-in" in extra_text:
+            label = f"Microphone in use{f' by {for_name}' if for_name else ''}"
+        elif owner == "coreaudiod":
+            label = f"Audio playing{f' ({for_name})' if for_name else ''}"
+        elif owner == "sharingd":
+            label = f"{name or 'Sharing'} (sharingd)"
+        elif for_name:
+            label = for_name
+        elif owner == "runningboardd" and _BUNDLE.search(name):
+            label = _BUNDLE.search(name).group(1)
+        else:
+            label = owner
+        if label in seen:
+            continue
+        seen.add(label)
+        out.append(SleepBlocker(label=label, kind=kind, owner=owner, age_s=age, pid=for_pid))
+    return out
+
+
+def _process_name(pid: int) -> str:
     try:
-        assertions = subprocess.run(
+        r = subprocess.run(["ps", "-p", str(pid), "-o", "comm="],
+                           capture_output=True, text=True, timeout=3)
+        path = (r.stdout or "").strip()
+        if not path:
+            return ""
+        # /Applications/Foo.app/Contents/MacOS/Foo → Foo
+        app = re.search(r"/([^/]+)\.app/", path)
+        return app.group(1) if app else Path(path).name
+    except Exception:
+        return ""
+
+
+def sleep_blockers() -> List[SleepBlocker]:
+    try:
+        text = subprocess.run(
             ["pmset", "-g", "assertions"],
             capture_output=True, text=True, timeout=6,
         ).stdout
-        return assertions.count("PreventSystemSleep") + assertions.count("ExternalMedia")
+        return parse_assertions(text, name_for_pid=_process_name)
     except Exception:
-        return 0
+        return []
 
 
 def human_bytes(num_bytes: int) -> str:

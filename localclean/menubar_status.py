@@ -32,7 +32,7 @@ AREA_ACTIONS: Dict[str, str] = {
     "Launch Agents": "tab:agents",
     "Memory": "term:memory",
     "Load": "term:memory",
-    "Sleep Prevention": "term:sleep",
+    "Sleep Prevention": "",  # dialog listing each blocker and how long it has held
 }
 
 DASHBOARD_TABS = ("overview", "updates", "agents", "apps", "files", "privacy", "protect")

@@ -57,7 +57,7 @@ class IssuesTests(unittest.TestCase):
             kind, _, target = action.partition(":")
             if kind == "tab":
                 self.assertIn(target, DASHBOARD_TABS, area)
-            else:
+            elif action:
                 self.assertEqual(kind, "term", area)
                 self.assertIn(target, issue_terminal_actions(), area)
 

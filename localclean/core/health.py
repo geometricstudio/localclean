@@ -68,18 +68,21 @@ def compute_health() -> HealthReport:
         rows.append(ChecklistRow("Uptime", "ok", f"{days} days", "Good"))
 
     blockers = sleep_blockers()
-    if blockers >= 3:
-        score -= 15
-        rows.append(ChecklistRow(
-            "Sleep Prevention", "bad", f"{blockers} blockers",
-            "pmset -g assertions  (external drives are common on minis)",
-        ))
-    elif blockers >= 1:
-        score -= 8
-        rows.append(ChecklistRow(
-            "Sleep Prevention", "warn", f"{blockers} blockers",
-            "Typical with USB volumes like BookStudio",
-        ))
+    if blockers:
+        def _age(b):
+            h, m = divmod(b.age_s // 60, 60)
+            return f"{h}h {m:02d}m" if h else f"{m}m"
+        names = ", ".join(b.label for b in blockers)
+        listing = "\n".join(f"• {b.label} — {_age(b)}" for b in blockers)
+        long_held = [b for b in blockers if b.age_s >= 30 * 60]
+        advice = (f"{listing}\n\nThese stop the Mac sleeping when you walk away. "
+                  "Quit the app, eject the drive, or check: pmset -g assertions")
+        if len(long_held) >= 3:
+            score -= 15
+            rows.append(ChecklistRow("Sleep Prevention", "bad", names, advice))
+        else:
+            score -= 8
+            rows.append(ChecklistRow("Sleep Prevention", "warn", names, advice))
     else:
         rows.append(ChecklistRow("Sleep Prevention", "ok", "Normal"))
 
