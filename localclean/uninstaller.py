@@ -14,7 +14,9 @@ Key principles:
 
 from __future__ import annotations
 
+import os
 import plistlib
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -218,6 +220,25 @@ def find_leftovers(
                 except Exception:
                     continue
 
+    # System LaunchDaemons that reference the app, plus the helper binary they
+    # run. Root-owned: removal needs the admin password (see split_admin_items).
+    for plist in Path("/Library/LaunchDaemons").glob("*.plist") if Path("/Library/LaunchDaemons").exists() else []:
+        try:
+            raw = plist.read_bytes()
+            content = raw.decode("utf-8", errors="ignore").lower()
+            if not any(ident.lower() in content for ident in identifiers):
+                continue
+            leftovers.add(plist)
+            try:
+                data = plistlib.loads(raw)
+                prog = data.get("Program") or (data.get("ProgramArguments") or [""])[0]
+            except Exception:
+                prog = ""
+            if prog.startswith("/Library/PrivilegedHelperTools/") and Path(prog).exists():
+                leftovers.add(Path(prog))
+        except Exception:
+            continue
+
     from localclean.core.scanner import _matches_exclude
 
     # Filter out obviously dangerous or too broad matches
@@ -383,6 +404,72 @@ def list_installed_apps(max_apps: int = 80) -> list:
     return rows
 
 
+def needs_admin(path: Path) -> bool:
+    """True when moving this path to Trash needs the admin password."""
+    try:
+        return not (os.access(path.parent, os.W_OK) and os.access(path, os.W_OK))
+    except OSError:
+        return True
+
+
+def split_admin_items(plan: List[TrashItem]):
+    """(items the user can trash, items that need the admin password)."""
+    user, admin = [], []
+    for item in plan:
+        (admin if needs_admin(item.path) else user).append(item)
+    return user, admin
+
+
+_GENERIC_WORDS = {
+    "app", "apps", "com", "net", "org", "mac", "macos", "the", "for", "desktop",
+    "helper", "update", "updater", "agent", "pro", "inc", "and", "client",
+}
+
+
+def _words(text: str) -> Set[str]:
+    return {w for w in re.split(r"[^a-z0-9]+", text.lower()) if len(w) >= 4 and w not in _GENERIC_WORDS}
+
+
+def find_vendor_uninstaller(
+    app_info: AppInfo,
+    applications: Path = Path("/Applications"),
+    support: Path = Path("/Library/Application Support"),
+) -> Optional[Path]:
+    """The app's own uninstaller, if it ships one (Citrix, Adobe, Maxon, …).
+
+    Vendor uninstallers also remove system helpers properly, so they beat
+    trashing files by hand. Looks next to the app, in /Applications, inside
+    the bundle, and in /Library/Application Support (two levels).
+    """
+    keys = _words(app_info.name or "") | _words(app_info.bundle_id or "")
+    if not keys:
+        return None
+
+    def relevant(p: Path) -> bool:
+        return bool(keys & (_words(p.stem) | _words(p.parent.name)))
+
+    candidates: List[Path] = []
+    if app_info.path:
+        candidates += list(app_info.path.parent.glob("*ninstall*.app"))
+        candidates += list((app_info.path / "Contents" / "Resources").glob("*ninstall*.app"))
+    if applications.exists():
+        candidates += list(applications.glob("*ninstall*.app"))
+    if support.exists():
+        try:
+            candidates += list(support.glob("*/*ninstall*.app"))
+            candidates += list(support.glob("*/*/*ninstall*.app"))
+        except OSError:
+            pass
+    for c in candidates:
+        try:
+            if c.exists() and (relevant(c) or (app_info.path and c.parent == app_info.path.parent
+                                               and c.parent != applications)):
+                return c
+        except OSError:
+            continue
+    return None
+
+
 def uninstall_app(
     identifier: str,
     execute: bool = False,
@@ -449,11 +536,33 @@ def uninstall_app(
             console.print("[yellow]Aborted.[/]")
             return
 
-    result = execute_trash_plan(
-        items=plan,
-        dry_run=False,
-        task_name=f"uninstall_{app_info.name.lower().replace(' ', '_')}",
-        force=True,  # We already confirmed above
-    )
+    user_items, admin_items = split_admin_items(plan)
+    moved, errors = 0, []
+    report_path = None
+    if user_items:
+        result = execute_trash_plan(
+            items=user_items,
+            dry_run=False,
+            task_name=f"uninstall_{app_info.name.lower().replace(' ', '_')}",
+            force=True,  # We already confirmed above
+        )
+        moved += result.items_moved
+        errors += result.errors or []
+        report_path = result.report_path
+    if admin_items:
+        from localclean.protect import _admin_trash
+        console.print(f"\n[yellow]{len(admin_items)} system item(s) need your Mac password.[/]")
+        ok, msg = _admin_trash([i.path for i in admin_items])
+        if ok:
+            moved += len(admin_items)
+        else:
+            errors.append(msg)
 
-    console.print(f"\n[green]Uninstall complete.[/] Report saved to {result.report_path}")
+    console.print(f"\n[green]Moved {moved} of {len(plan)} item(s) to Trash.[/]")
+    for e in errors:
+        console.print(f"[red]  ✗ {e}[/]")
+    vendor = find_vendor_uninstaller(app_info)
+    if errors and vendor:
+        console.print(f"[yellow]This app has its own uninstaller, which removes system parts properly:[/] {vendor}")
+    if report_path:
+        console.print(f"[dim]Report saved to {report_path}[/]")

@@ -274,6 +274,44 @@
   .hint { color: var(--muted); font-size: 11px; line-height: 1.5; margin-bottom: 10px; }
   .modal { max-width: 520px; }
   .modal ul { margin: 0 0 16px 18px; color: var(--muted); font-size: 11px; max-height: 160px; overflow: auto; }
+
+  /* Security updates + Background Items */
+  .health-badge.clickable { cursor: pointer; }
+  .status-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px 18px; }
+  .status-card.ok   { border-left: 4px solid var(--green); }
+  .status-card.warn { border-left: 4px solid var(--yellow); }
+  .status-card.bad  { border-left: 4px solid var(--red); }
+  .status-line { font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
+  .status-sub  { color: var(--muted); font-size: 12px; margin-top: 6px; line-height: 1.7; }
+  .status-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .dot.ok { background: var(--green); } .dot.warn { background: var(--yellow); }
+  .dot.bad { background: var(--red); } .dot.info, .dot.unknown { background: var(--muted); }
+  .item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
+          padding: 11px 14px; display: flex; align-items: center; gap: 12px; }
+  .item .what { flex: 1; min-width: 0; }
+  .item .what b { font-size: 13px; }
+  .item .why  { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  .checklist { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; font-size: 12px; align-items: center; }
+  .checklist .state { font-weight: 700; }
+  .checklist .state.on { color: var(--green); } .checklist .state.off { color: var(--red); }
+  .checklist .state.default { color: var(--muted); }
+  details.more { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+  details.more summary { cursor: pointer; font-weight: 600; font-size: 12px; color: var(--muted); }
+  details.more .item { background: transparent; border: none; border-bottom: 1px solid var(--border); border-radius: 0; padding: 8px 0; }
+  .pill { display: inline-block; font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 9px;
+          border: 1px solid var(--border); color: var(--muted); margin-left: 6px; }
+  .pill.on  { color: var(--green); border-color: var(--green); }
+  .pill.off { color: var(--muted); }
+  .pill.warn { color: var(--yellow); border-color: var(--yellow); }
+  .pill.bad  { color: var(--red); border-color: var(--red); }
+  .group-card summary { list-style: none; display: flex; align-items: center; gap: 8px; }
+  .group-card summary::-webkit-details-marker { display: none; }
+  .group-card .helpers { margin-top: 8px; font-size: 11px; color: var(--muted); }
+  .group-card .helpers div { padding: 3px 0; }
+  .result-list { margin: 8px 0 0 18px; color: var(--muted); font-size: 11px; max-height: 160px; overflow: auto; }
+  .explain { background: rgba(10,132,255,0.08); border: 1px solid rgba(10,132,255,0.35); border-radius: var(--radius);
+             padding: 10px 14px; font-size: 12px; line-height: 1.6; }
 </style>
 </head>
 <body>
@@ -284,6 +322,7 @@
     <div class="subtitle">Mac Mini &middot; M2 Pro &middot; <span style="opacity:0.5">v__LC_VERSION__</span></div>
   </div>
   <div style="display:flex;align-items:center;gap:10px;">
+    <div class="health-badge clickable" id="secBadge" onclick="showTab('updates')" title="Security updates">Security &hellip;</div>
     <div class="health-badge" id="healthBadge">&mdash;</div>
     <button class="scan-btn" id="scanBtn" onclick="startScan()">SmartScan</button>
   </div>
@@ -291,7 +330,8 @@
 
 <div class="tabs" id="tabs" style="display:none">
   <button class="tab active" id="tab-overview" onclick="showTab('overview')">Overview</button>
-  <button class="tab" id="tab-agents" onclick="showTab('agents')">Agents <span class="count" id="agentCount">0</span></button>
+  <button class="tab" id="tab-updates" onclick="showTab('updates')">Updates <span class="count" id="updCount">&middot;</span></button>
+  <button class="tab" id="tab-agents" onclick="showTab('agents')">Login items <span class="count" id="agentCount">0</span></button>
   <button class="tab" id="tab-apps" onclick="showTab('apps')">Apps <span class="count" id="appCount">0</span></button>
   <button class="tab" id="tab-files" onclick="showTab('files')">Large files <span class="count" id="fileCount">0</span></button>
   <button class="tab" id="tab-privacy" onclick="showTab('privacy')">Privacy</button>
@@ -312,7 +352,7 @@
     <h3 id="modalTitle">Confirm</h3>
     <p id="modalMsg"></p>
     <div class="modal-btns">
-      <button class="modal-cancel" onclick="modalCancel()">Cancel</button>
+      <button class="modal-cancel" id="modalCancelBtn" onclick="modalCancel()">Cancel</button>
       <button class="modal-confirm" id="modalOk" onclick="modalConfirm()">Run</button>
     </div>
   </div>
@@ -411,16 +451,27 @@ function startScan() {
 
 function showTab(name) {
   activeTab = name;
-  ['overview','agents','apps','files','privacy','protect'].forEach(function(t) {
+  ['overview','updates','agents','apps','files','privacy','protect'].forEach(function(t) {
     var el = document.getElementById('tab-' + t);
     if (el) el.className = 'tab' + (t === name ? ' active' : '');
   });
   if (name === 'overview') renderOverview();
+  else if (name === 'updates') renderUpdates();
   else if (name === 'agents') renderAgents();
   else if (name === 'apps') renderApps();
   else if (name === 'files') renderFiles();
   else if (name === 'privacy') renderPrivacy();
   else renderProtect();
+}
+
+function securityChip() {
+  var d = upd.data || {};
+  var st = d.status || 'unknown';
+  var n = updActionCount(d.report);
+  var cls = st === 'ok' ? 'green' : st === 'bad' ? 'red' : st === 'warn' ? 'yellow' : '';
+  var val = st === 'ok' ? '&#10003;' : st === 'unknown' ? '?' : n;
+  var lbl = st === 'ok' ? 'up to date' : st === 'unknown' ? 'updates not checked' : 'security updates';
+  return '<span class="val ' + cls + '">' + val + '</span><span class="lbl">' + lbl + '</span>';
 }
 
 function renderOverview() {
@@ -456,6 +507,7 @@ function renderOverview() {
   html += '<div class="summary">' +
     '<div class="summary-chip"><span class="val red">'    + humanSize(p1total) + '</span><span class="lbl">P1 immediately</span></div>' +
     '<div class="summary-chip"><span class="val yellow">' + humanSize(p2total) + '</span><span class="lbl">P2 with review</span></div>' +
+    '<div class="summary-chip" style="cursor:pointer" onclick="showTab(\'updates\')">' + securityChip() + '</div>' +
     '<div class="summary-chip" style="cursor:pointer" onclick="showTab(\'agents\')"><span class="val yellow">' + recAgents + '</span><span class="lbl">agents to review</span></div>' +
     '<div class="summary-chip" style="cursor:pointer" onclick="showTab(\'apps\')"><span class="val">' + nApps + '</span><span class="lbl">apps listed</span></div>' +
     '</div>';
@@ -471,7 +523,7 @@ function renderOverview() {
     html += '</div>';
   }
 
-  html += '<div class="section"><div class="hint">Open the <b>Agents</b> tab to see every Launch Agent (tick to remove). Open <b>Apps</b> to uninstall leftovers per app — there is no uninstall-everything button. <b>Large files</b> lists the 15.9 GB of old movies/downloads; tick only what you want in Trash.</div></div>';
+  html += '<div class="section"><div class="hint">Open the <b>Updates</b> tab for macOS, firmware and app updates. Open the <b>Login items</b> tab to see every Launch Agent and background item (tick to remove). Open <b>Apps</b> to uninstall leftovers per app — there is no uninstall-everything button. <b>Large files</b> lists the 15.9 GB of old movies/downloads; tick only what you want in Trash.</div></div>';
 
   if (nFiles) {
     html += '<div class="finding p2" style="cursor:pointer" onclick="showTab(\'files\')"><div class="finding-info"><div class="finding-title">Large / old files (' + nFiles + ')</div><div class="finding-note">Review the list, then trash selected. External disks skipped.</div></div><div class="finding-size">' + humanSize(fileBytes) + '</div></div>';
@@ -580,9 +632,11 @@ function runProtect() {
 function renderAgents() {
   var agents = currentData.agents || [];
   var html = '<div class="main">';
-  html += '<div class="hint">These are <b>your</b> Launch Agents (~/Library/LaunchAgents). Tick what to move to Trash. Recommended leftovers are pre-checked. localclean itself cannot be removed here. Adobe/Citrix system daemons live in System Settings &rarr; Login Items — not this list.</div>';
+  html += '<div class="section"><div class="section-header"><span class="section-title p3">Your startup agents</span>' +
+          '<span class="section-total">~/Library/LaunchAgents &middot; you can remove these here</span></div></div>';
+  html += '<div class="hint">Tick what to move to the Trash. Leftovers are pre-ticked; updaters are kept because they keep apps patched. localclean itself can\'t be removed here.</div>';
   if (!agents.length) {
-    html += '<div class="empty">No user Launch Agents found.</div></div>';
+    html += '<div class="empty">No user Launch Agents found.</div>' + backgroundItemsHtml() + '</div>';
     setContent(html); return;
   }
   html += '<div class="toolbar">';
@@ -601,7 +655,9 @@ function renderAgents() {
     html += '<td class="muted">' + (rec ? '&#10007; ' : '&#10003; ') + esc(a.note) + '</td>';
     html += '</tr>';
   }
-  html += '</table></div></div>';
+  html += '</table></div>';
+  html += backgroundItemsHtml();
+  html += '</div>';
   setContent(html);
 }
 
@@ -626,8 +682,10 @@ function confirmRemoveAgents() {
     showToast('Removing ' + labels.length + ' agent(s)…', 'info');
     pywebview.api.remove_agents(labels).then(function(raw) {
       var d = JSON.parse(raw);
-      if (d.success) { showToast('Moved ' + d.moved + ' to Trash', 'success'); startScan(); }
+      if (d.success && !(d.errors && d.errors.length)) { showToast('Moved ' + d.moved + ' to Trash', 'success'); }
+      else if (d.success) showInfo('Moved ' + d.moved + ' of ' + labels.length, (d.errors || []).map(esc).join('<br>'));
       else showToast(d.error || 'Failed', 'error');
+      btm.loaded = false; startScan();
     });
   };
   document.getElementById('modalTitle').textContent = 'Remove ' + labels.length + ' Launch Agent(s)?';
@@ -661,31 +719,6 @@ function renderApps() {
   }
   html += '</table></div></div>';
   setContent(html);
-}
-
-function confirmUninstall(idx) {
-  var a = (currentData.apps || [])[idx];
-  if (!a) return;
-  var also = document.getElementById('alsoapp_' + idx);
-  var alsoApp = !!(also && also.checked);
-  showToast('Scanning leftovers for ' + a.name + '…', 'info');
-  pywebview.api.preview_uninstall(a.path, alsoApp).then(function(raw) {
-    var d = JSON.parse(raw);
-    if (!d.success) { showToast(d.error || 'Failed', 'error'); return; }
-    pendingAction = function() {
-      showToast('Uninstalling ' + a.name + '…', 'info');
-      pywebview.api.uninstall_app(a.path, alsoApp).then(function(raw2) {
-        var r = JSON.parse(raw2);
-        if (r.success) { showToast(a.name + ': ' + (r.moved || 0) + ' items to Trash', 'success'); startScan(); }
-        else showToast(r.error || 'Failed', 'error');
-      });
-    };
-    var extra = alsoApp ? ' The .app bundle is included.' : ' The .app itself stays unless you ticked also .app.';
-    document.getElementById('modalTitle').textContent = 'Uninstall leftovers: ' + a.name;
-    document.getElementById('modalMsg').innerHTML = (d.count || 0) + ' items, ' + (d.size || '0') + '.' + extra +
-      '<ul>' + (d.items || []).map(function(p){ return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>';
-    document.getElementById('modalOverlay').className = 'modal-overlay show';
-  });
 }
 
 function renderFiles() {
@@ -730,6 +763,345 @@ function confirmTrashFiles() {
   document.getElementById('modalOverlay').className = 'modal-overlay show';
 }
 
+// ── Shared modal helpers ────────────────────────────────────────────────
+function openModal(title, html, okLabel, action, danger) {
+  document.getElementById('modalTitle').textContent = title;
+  document.getElementById('modalMsg').innerHTML = html;
+  var ok = document.getElementById('modalOk');
+  ok.textContent = okLabel || 'Run';
+  ok.style.background = danger === false ? 'var(--blue)' : '';
+  document.getElementById('modalCancelBtn').style.display = action ? '' : 'none';
+  pendingAction = action || null;
+  document.getElementById('modalOverlay').className = 'modal-overlay show';
+}
+function showInfo(title, html) { openModal(title, html, 'OK', null, false); }
+
+function daysAgo(iso) {
+  if (!iso) return null;
+  var d = new Date(iso);
+  if (isNaN(d)) return null;
+  return Math.max(0, Math.floor((Date.now() - d.getTime()) / 86400000));
+}
+function whenText(iso) {
+  var n = daysAgo(iso);
+  if (n === null) return 'unknown';
+  if (n === 0) {
+    var d = new Date(iso);
+    return 'today at ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+  return n === 1 ? 'yesterday' : n + ' days ago';
+}
+function callApi(fn, args, onDone) {
+  pywebview.api[fn].apply(null, args || []).then(function(raw) {
+    var d; try { d = JSON.parse(raw); } catch (e) { d = { success: false, error: String(raw) }; }
+    onDone(d);
+  }).catch(function(e) { onDone({ success: false, error: String(e) }); });
+}
+function openSettings(which) {
+  callApi('open_settings', [which], function(d) { if (!d.success) showToast(d.error || 'Could not open Settings', 'error'); });
+}
+function reveal(path) {
+  callApi('reveal', [path], function(d) { if (!d.success) showToast(d.error || 'Not found', 'error'); });
+}
+
+// ── Security updates ────────────────────────────────────────────────────
+var upd = { loaded: false, checking: false, data: null };
+
+function loadUpdatesStatus() {
+  callApi('updates_status', [], function(d) {
+    upd.loaded = true; upd.data = d;
+    paintSecurityBadge();
+    if (activeTab === 'updates') renderUpdates();
+  });
+}
+
+function updActionCount(rep) {
+  return (rep && rep.findings || []).filter(function(f) { return f.severity !== 'info'; }).length;
+}
+
+function paintSecurityBadge() {
+  var b = document.getElementById('secBadge');
+  var c = document.getElementById('updCount');
+  var d = upd.data || {};
+  var st = d.status || 'unknown';
+  var n = updActionCount(d.report);
+  var label = st === 'ok' ? 'Security: up to date'
+            : st === 'bad' ? 'Security: act now'
+            : st === 'warn' ? 'Security: ' + n + ' to review'
+            : 'Security: not checked';
+  b.textContent = upd.checking ? 'Security: checking…' : label;
+  b.className = 'health-badge clickable ' + (st === 'ok' ? 'good' : st === 'bad' ? 'crit' : st === 'warn' ? 'warn' : '');
+  c.textContent = d.cached ? n : '·';
+  c.className = 'count' + (n ? ' warn' : '');
+}
+
+function checkUpdates(signatures) {
+  if (upd.checking) return;
+  upd.checking = true; paintSecurityBadge();
+  if (activeTab === 'updates') renderUpdates();
+  showToast(signatures ? 'Checking updates and app signatures… a few minutes' : 'Checking with Apple… about a minute', 'info');
+  callApi('updates_check', [!!signatures], function(d) {
+    upd.checking = false; upd.data = d; upd.loaded = true;
+    paintSecurityBadge();
+    if (d.error) showToast('Check failed: ' + d.error, 'error');
+    else showToast('Update check finished', 'success');
+    if (activeTab === 'updates') renderUpdates();
+  });
+}
+
+function brewUpgrade(name, kind, btnId) {
+  var btn = document.getElementById(btnId);
+  if (btn) { btn.disabled = true; btn.textContent = 'Updating…'; }
+  callApi('brew_upgrade', [name, kind], function(d) {
+    if (d.success) {
+      if (btn) { btn.textContent = 'Updated'; btn.className = 'exec-btn done'; }
+      showToast(name + ' updated', 'success');
+    } else {
+      if (btn) { btn.disabled = false; btn.textContent = 'Update'; }
+      showInfo('Could not update ' + name, esc(d.error || 'Unknown error'));
+    }
+  });
+}
+
+function isMacosUpdate(p) { return /macos|security/i.test((p.label || '') + ' ' + (p.title || '')); }
+
+var AUTO_LABELS = [
+  ['AutomaticCheckEnabled', 'Check for updates', false],
+  ['AutomaticDownload', 'Download new updates', false],
+  ['AutomaticallyInstallMacOSUpdates', 'Install macOS updates', false],
+  ['CriticalUpdateInstall', 'Install Security Responses and system files', true],
+  ['ConfigDataInstall', 'Install malware definitions (XProtect)', true]
+];
+
+function itemRow(level, title, why, buttons) {
+  return '<div class="item"><span class="dot ' + level + '"></span><div class="what"><b>' + title + '</b>' +
+         (why ? '<div class="why">' + why + '</div>' : '') + '</div>' + (buttons || '') + '</div>';
+}
+
+function renderUpdates() {
+  var html = '<div class="main">';
+  html += '<div class="hint">A read-only check of what needs updating. Nothing is installed unless you press a button. ' +
+          'On Apple silicon, firmware updates come inside macOS updates.</div>';
+
+  if (upd.checking) {
+    html += '<div class="loading"><div class="spinner"></div><div>Checking with Apple, Homebrew and the App Store&hellip; about a minute</div></div></div>';
+    setContent(html); return;
+  }
+  var d = upd.data || {};
+  var r = d.report || {};
+  if (!d.cached) {
+    html += '<div class="empty"><div class="icon">&#128737;</div><div style="margin-bottom:12px">Not checked yet.</div>' +
+            '<button class="scan-btn" onclick="checkUpdates(false)">Check for updates</button></div></div>';
+    setContent(html); return;
+  }
+
+  // 1. macOS status
+  var macPending = (r.pending || []).filter(isMacosUpdate);
+  var otherPending = (r.pending || []).filter(function(p) { return !isMacosUpdate(p); });
+  var macLevel, macLine;
+  if (!r.online_checked) { macLevel = 'warn'; macLine = 'Could not reach Apple to check macOS'; }
+  else if (macPending.length) { macLevel = 'bad'; macLine = 'macOS update available: ' + esc(macPending[0].title || macPending[0].label); }
+  else { macLevel = 'ok'; macLine = 'macOS ' + esc(r.macos_version || '') + ' is up to date'; }
+  var xpDays = daysAgo(r.xprotect_last_change);
+  html += '<div class="status-card ' + macLevel + '"><div class="status-line"><span class="dot ' + macLevel + '"></span>' + macLine + '</div>';
+  html += '<div class="status-sub">';
+  if (r.firmware) html += 'Firmware ' + esc(r.firmware) + (r.apple_silicon ? ' — updated together with macOS' : '') + '<br>';
+  if (xpDays !== null) html += 'Malware definitions (XProtect ' + esc(r.xprotect_version || '') + ') updated ' + whenText(r.xprotect_last_change) + '<br>';
+  html += 'Last checked ' + whenText(r.checked_at);
+  if (r.online_error) html += ' — <span style="color:var(--yellow)">' + esc(r.online_error) + '</span>';
+  html += '</div><div class="status-actions">';
+  html += '<button class="scan-btn" onclick="checkUpdates(false)">Check now</button>';
+  html += '<button class="exec-btn" onclick="openSettings(\'software_update\')">Open Software Update</button>';
+  html += '</div></div>';
+
+  // 2. Needs attention
+  var rows = [];
+  macPending.forEach(function(p) {
+    rows.push(itemRow('bad', 'Install ' + esc(p.title || p.label), (p.restart ? 'Needs a restart. ' : '') + 'Includes security fixes' + (r.apple_silicon ? ' and firmware.' : '.'),
+      '<button class="exec-btn p1" onclick="openSettings(\'software_update\')">Open Software Update</button>'));
+  });
+  otherPending.forEach(function(p) {
+    rows.push(itemRow('warn', 'Install ' + esc(p.title || p.label), 'Apple software update.',
+      '<button class="exec-btn p2" onclick="openSettings(\'software_update\')">Open Software Update</button>'));
+  });
+  var auto = r.auto_settings || {};
+  AUTO_LABELS.forEach(function(a) {
+    if (auto[a[0]] === false && a[2]) rows.push(itemRow('bad', esc(a[1]) + ' is switched off',
+      'Security fixes and malware definitions will not arrive automatically.',
+      '<button class="exec-btn p1" onclick="openSettings(\'software_update\')">Turn on</button>'));
+  });
+  if (xpDays !== null && xpDays > 60) rows.push(itemRow('warn', 'Malware definitions are ' + xpDays + ' days old',
+    'Apple usually updates them every few weeks. Check that automatic updates are on.',
+    '<button class="exec-btn p2" onclick="openSettings(\'software_update\')">Open Software Update</button>'));
+  (r.outdated || []).forEach(function(o, i) {
+    var btn = '';
+    var src = o.source === 'app-store' ? 'App Store' : 'Homebrew';
+    if (o.source === 'app-store') btn = '<button class="exec-btn p2" onclick="openSettings(\'app_store_updates\')">Open App Store</button>';
+    else btn = '<button class="exec-btn p2" id="brew_' + i + '" onclick="brewUpgrade(\'' + escJs(o.name) + '\',\'' + (o.source === 'brew-cask' ? 'cask' : 'formula') + '\',\'brew_' + i + '\')">Update</button>';
+    rows.push(itemRow('warn', esc(o.name) + ' — new version available',
+      esc(o.installed) + ' &rarr; ' + esc(o.latest) + ' · from ' + src, btn));
+  });
+  (r.blocked_updaters || []).forEach(function(name) {
+    var app = name.replace(/\s*\(.*\)\s*$/, '');
+    rows.push(itemRow('warn', esc(app) + ' can\'t update itself',
+      'Its updater is switched off in Login Items. Turn it back on, or remove the app if you no longer use it.',
+      '<button class="exec-btn p2" onclick="openSettings(\'login_items\')">Open Login Items</button>'));
+  });
+  (r.stale_apps || []).forEach(function(a) {
+    if (!a.superseded_by) return;
+    rows.push(itemRow('warn', esc(a.name) + ' is an old copy',
+      esc(a.superseded_by) + ' is also installed. The old one never gets security fixes — drag it to the Bin if you don\'t need it.',
+      '<button class="exec-btn p2" onclick="reveal(\'' + escJs(a.path) + '\')">Show in Finder</button>'));
+  });
+  (r.bad_signatures || []).forEach(function(b) {
+    rows.push(itemRow('bad', esc(b.name) + ' is damaged or modified',
+      'Its code signature check failed (' + esc(b.error) + '). Reinstall it from the developer.',
+      '<button class="exec-btn p1" onclick="reveal(\'' + escJs(b.path) + '\')">Show in Finder</button>'));
+  });
+
+  html += '<div class="section"><div class="section-header"><span class="section-title ' + (rows.length ? 'p2' : 'p3') + '">' +
+          (rows.length ? 'Needs attention (' + rows.length + ')' : 'Needs attention') + '</span></div>';
+  html += rows.length ? rows.join('') : itemRow('ok', 'Nothing to do', 'macOS, malware definitions and your checked apps are up to date.', '');
+  html += '</div>';
+
+  // 3. Automatic updates
+  html += '<div class="section"><div class="section-header"><span class="section-title p3">Automatic updates</span></div>';
+  html += '<div class="item"><div class="what"><div class="checklist">';
+  AUTO_LABELS.forEach(function(a) {
+    var v = auto[a[0]];
+    var cls = v === true ? 'on' : v === false ? 'off' : 'default';
+    var txt = v === true ? 'On' : v === false ? 'Off' : 'On (default)';
+    html += '<span class="state ' + cls + '">' + txt + '</span><span>' + esc(a[1]) + '</span>';
+  });
+  html += '</div></div><button class="exec-btn" onclick="openSettings(\'software_update\')">Change</button></div></div>';
+
+  // 4. Older apps (info) + extra checks
+  var stale = (r.stale_apps || []).filter(function(a) { return !a.superseded_by; });
+  if (stale.length) {
+    html += '<details class="more"><summary>Apps not updated in over a year (' + stale.length + ') — worth checking the developer\'s site</summary>';
+    stale.forEach(function(a) {
+      html += '<div class="item"><div class="what"><b>' + esc(a.name) + '</b> <span class="muted">' + esc(a.version || '') + '</span>' +
+              '<div class="why">Unchanged for ' + a.age_days + ' days</div></div>' +
+              '<button class="exec-btn" onclick="reveal(\'' + escJs(a.path) + '\')">Show in Finder</button></div>';
+    });
+    html += '</details>';
+  }
+  var notes = [];
+  if (r.brew_note) notes.push('Homebrew: ' + esc(r.brew_note));
+  if (r.mas_note) notes.push('App Store: ' + esc(r.mas_note));
+  html += '<div class="item"><div class="what"><b>App signature check</b><div class="why">' +
+          (r.signatures_checked ? ((r.bad_signatures || []).length ? (r.bad_signatures.length + ' damaged app(s) found — see above.') : 'All apps passed when last checked.')
+                                : 'Finds apps that are damaged or were modified after install. Takes a few minutes.') +
+          '</div></div><button class="exec-btn" onclick="checkUpdates(true)">' + (r.signatures_checked ? 'Check again' : 'Check signatures') + '</button></div>';
+  if (notes.length) html += '<div class="hint">' + notes.join(' · ') + '</div>';
+  html += '</div>';
+  setContent(html);
+}
+
+// ── Background Items (System Settings → Login Items & Extensions) ───────
+var btm = { loaded: false, loading: false, data: null };
+
+function loadBackgroundItems() {
+  if (btm.loading) return;
+  btm.loading = true;
+  callApi('background_items', [], function(d) {
+    btm.loading = false; btm.loaded = true; btm.data = d;
+    if (activeTab === 'agents') renderAgents();
+  });
+}
+
+function backgroundItemsHtml() {
+  var html = '<div class="section"><div class="section-header"><span class="section-title p3">Background items from all apps</span>' +
+             '<span class="section-total">what System Settings &rarr; Login Items &amp; Extensions shows</span></div>';
+  if (!btm.loaded) {
+    if (!btm.loading) loadBackgroundItems();
+    return html + '<div class="loading" style="padding:20px"><div class="spinner"></div><div>Reading background items&hellip;</div></div></div>';
+  }
+  var d = btm.data || {};
+  if (!d.success) return html + itemRow('unknown', 'Could not read background items', esc(d.error || ''), '') + '</div>';
+
+  html += '<div class="explain"><b>' + d.running + ' running</b>, <b>' + d.switched_off + ' switched off</b>. ' +
+          'Several entries with the same name are usually one app with several helpers, not duplicates. ' +
+          'Switching an item off stops it but doesn\'t remove it — it stays listed until the app is uninstalled ' +
+          '(use the <b>Apps</b> tab, or the app\'s own uninstaller).</div>';
+  html += '<div class="toolbar" style="margin-top:8px"><button class="exec-btn" onclick="openSettings(\'login_items\')">Open Login Items settings</button>' +
+          '<button class="exec-btn" onclick="btm.loaded=false;renderAgents()">Refresh</button></div>';
+  (d.groups || []).forEach(function(g) {
+    var level = g.updater_off ? 'warn' : g.missing ? 'warn' : (g.on ? 'ok' : 'info');
+    var pills = '';
+    if (g.on) pills += '<span class="pill on">' + g.on + ' running</span>';
+    if (g.off) pills += '<span class="pill off">' + g.off + ' switched off</span>';
+    if (g.updater_off) pills += '<span class="pill warn">updater off</span>';
+    if (g.missing) pills += '<span class="pill warn">' + g.missing + ' leftover</span>';
+    html += '<details class="more group-card"><summary><span class="dot ' + level + '"></span><b style="color:var(--text)">' + esc(g.app) + '</b>' +
+            '<span class="muted">' + g.helpers.length + ' helper' + (g.helpers.length > 1 ? 's' : '') + '</span>' + pills + '</summary><div class="helpers">';
+    if (g.updater_off) html += '<div style="color:var(--yellow)">The updater is switched off, so this app won\'t get security fixes.</div>';
+    g.helpers.forEach(function(h) {
+      html += '<div>' + (h.state === 'on' ? '&#9679; ' : '&#9675; ') + esc(h.name) + ' <span class="muted">· ' + esc(h.file) +
+              (h.updater ? ' · updater' : '') + (h.system ? ' · system-wide' : '') +
+              (h.missing ? ' · <span style="color:var(--yellow)">file no longer exists</span>' : '') + '</span></div>';
+    });
+    html += '</div></details>';
+  });
+  return html + '</div>';
+}
+
+// ── Uninstall: show what will happen, then exactly what did ─────────────
+function confirmUninstall(idx) {
+  var a = (currentData.apps || [])[idx];
+  if (!a) return;
+  var also = document.getElementById('alsoapp_' + idx);
+  var alsoApp = !!(also && also.checked);
+  showToast('Looking for ' + a.name + ' files…', 'info');
+  callApi('preview_uninstall', [a.path, alsoApp], function(d) {
+    if (!d.success) { showToast(d.error || 'Failed', 'error'); return; }
+    var html = '';
+    if (d.vendor_uninstaller) {
+      html += '<div class="explain" style="margin-bottom:12px"><b>' + esc(a.name) + ' has its own uninstaller.</b> ' +
+              'It removes the system parts properly, so use it first.<div style="margin-top:8px">' +
+              '<button class="exec-btn p2" onclick="openUninstaller(\'' + escJs(d.vendor_uninstaller) + '\')">Open ' + esc(a.name) + ' uninstaller</button></div></div>';
+    }
+    if (!d.count) {
+      showInfo('Uninstall ' + a.name, html + 'No leftover files found.' + (alsoApp ? '' : ' Tick <b>also .app</b> to remove the app itself.'));
+      return;
+    }
+    html += '<b>' + d.user_count + ' item(s)</b> go to the Trash (recoverable).' + (alsoApp ? ' The app itself is included.' : ' The app itself stays unless you tick <b>also .app</b>.');
+    if (d.items.length) html += '<ul class="result-list">' + d.items.map(function(p){ return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>';
+    if (d.admin_count) {
+      html += '<div style="margin-top:10px"><b>' + d.admin_count + ' system item(s)</b> belong to macOS and need your Mac password:</div>' +
+              '<ul class="result-list">' + d.admin_items.map(function(p){ return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>' +
+              '<label><input type="checkbox" id="uninstAdmin" checked> Also remove these (macOS will ask for your password)</label>';
+    }
+    openModal('Uninstall ' + a.name, html, 'Move to Trash', function() {
+      var adminCb = document.getElementById('uninstAdmin');
+      var withAdmin = !!(adminCb && adminCb.checked);
+      showToast('Removing ' + a.name + ' files…', 'info');
+      callApi('uninstall_app', [a.path, alsoApp, withAdmin], function(r) {
+        if (!r.success) { showInfo('Uninstall failed', esc(r.error || 'Unknown error')); return; }
+        var body = '<b>' + r.moved + ' of ' + r.total + '</b> item(s) moved to the Trash.';
+        if (r.still_present && r.still_present.length) {
+          body += '<div style="margin-top:10px">Still there:</div><ul class="result-list">' +
+                  r.still_present.map(function(p){ return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>';
+          if (r.skipped_admin) body += '<div>System items were skipped (password not used).</div>';
+          if (d.vendor_uninstaller) body += '<div style="margin-top:8px">Try the app\'s own uninstaller for the rest.</div>';
+        }
+        if (r.errors && r.errors.length) body += '<div class="muted" style="margin-top:8px">' + r.errors.map(esc).join('<br>') + '</div>';
+        showInfo(r.still_present && r.still_present.length ? a.name + ': partly removed' : a.name + ': done', body);
+        btm.loaded = false;
+        startScan();
+      });
+    });
+  });
+}
+
+function openUninstaller(path) {
+  modalCancel();
+  callApi('open_uninstaller', [path], function(d) {
+    if (d.success) showToast('Uninstaller opened — follow its steps', 'success');
+    else showToast(d.error || 'Could not open the uninstaller', 'error');
+  });
+}
+
 function esc(s) {
   return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
@@ -762,15 +1134,22 @@ function findingCard(f, cls, idx) {
     '</div>';
 }
 
+function modalReset() {
+  document.getElementById('modalCancelBtn').style.display = '';
+  var ok = document.getElementById('modalOk'); ok.textContent = 'Run'; ok.style.background = '';
+}
+
 function modalCancel() {
   document.getElementById('modalOverlay').className = 'modal-overlay';
   pendingAction = null;
+  modalReset();
 }
 
 function modalConfirm() {
   document.getElementById('modalOverlay').className = 'modal-overlay';
   var fn = pendingAction;
   pendingAction = null;
+  modalReset();
   if (typeof fn === 'function') fn();
 }
 
@@ -806,6 +1185,7 @@ function doRunCommand(cmd, idx, title) {
 
 function boot() {
   if (typeof pywebview !== 'undefined' && pywebview.api) {
+    loadUpdatesStatus();
     startScan();
   } else {
     showError('pywebview bridge not available. Try clicking SmartScan.');

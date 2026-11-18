@@ -12,6 +12,9 @@ correspond to git tags (`git tag`), not to copies of files.
 ## [Unreleased]
 
 ### Fixed
+- Dashboard "Uninstall leftovers" always reported success: system-owned files
+  (e.g. Citrix's helpers in /Library) silently failed to move, and the result
+  ignored the error list.
 - `agents` no longer pre-selects auto-updaters (Sparkle, `*updater*`) for removal;
   updaters keep apps patched and are now marked "keep for security". A leftover
   app's updater (e.g. CleanMyMac) is still flagged.
@@ -28,6 +31,20 @@ correspond to git tags (`git tag`), not to copies of files.
 - Acrobat's update service (ARMDC) is no longer listed as a leftover to review.
 
 ### Added
+- Dashboard: **Updates** tab — plain-language macOS/firmware status, what needs
+  attention with a button for each (Open Software Update, Update via Homebrew,
+  Open App Store, Open Login Items, Show in Finder), the automatic-update
+  switches, older apps, and an app signature check. "Check now" runs the check
+  from the window. A Security badge sits beside Health in the header and on the
+  Overview.
+- Dashboard: **Login items** tab (was Agents) adds "Background items from all
+  apps", grouped by app with running / switched-off / updater-off / leftover
+  labels and an Open Login Items settings button.
+- Uninstall (dashboard and CLI) also finds the app's system LaunchDaemons and the
+  helper tools they run, separates items that need the admin password, offers
+  the app's own uninstaller when it ships one (Citrix, Adobe, Maxon, …), and
+  reports exactly what moved and what is still there.
+- `python -m localclean <command>` works (added `localclean/__main__.py`).
 - `localclean updates`: read-only security update status. Pending macOS/Apple
   updates via `softwareupdate --list` (on Apple silicon this covers firmware),
   the automatic-update switches (Security Responses and XProtect data switched
@@ -47,6 +64,8 @@ correspond to git tags (`git tag`), not to copies of files.
   items whose plist or app no longer exists.
 
 ### Tests
+- `tests/test_dashboard_api.py`: uninstall result honesty, admin split, vendor
+  uninstaller search, Background Items grouping, input checks on the new buttons.
 - `tests/test_updates.py`: softwareupdate / mas / brew parsers, auto-update
   settings, install history, findings and the health row.
 - `tests/test_agents_btm.py`: multi-UID parsing, disallowed handling, grouping,

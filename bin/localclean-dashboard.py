@@ -178,61 +178,210 @@ class DashboardApi:
             _log(f"remove_agents error: {e}")
             return json.dumps({"success": False, "error": str(e)})
 
-    def uninstall_app(self, identifier: str, also_remove_app: bool = False) -> str:
-        """Move leftovers (and optionally the .app) to Trash. No System apps."""
-        _log(f"uninstall_app({identifier}, also_remove_app={also_remove_app})")
-        try:
-            ident = str(identifier or "").strip()
-            if not ident:
-                return json.dumps({"success": False, "error": "No app specified"})
-            if ident.startswith("/System/"):
-                return json.dumps({"success": False, "error": "System apps cannot be uninstalled"})
-            from localclean.uninstaller import get_app_info, build_uninstall_plan
-            from localclean.core.executor import execute_trash_plan
-            info = get_app_info(ident)
-            if not info:
-                return json.dumps({"success": False, "error": "App not found"})
-            if info.path and str(info.path).startswith("/System/"):
-                return json.dumps({"success": False, "error": "System apps cannot be uninstalled"})
-            plan = build_uninstall_plan(info, include_app=bool(also_remove_app))
-            if not plan:
-                return json.dumps({
-                    "success": True,
-                    "moved": 0,
-                    "message": "No leftovers found",
-                })
-            result = execute_trash_plan(
-                plan, dry_run=False,
-                task_name=f"uninstall_{info.name.lower().replace(' ', '_')}",
-                force=True,
-            )
-            return json.dumps({
-                "success": True,
-                "moved": result.items_moved,
-                "bytes": result.total_bytes_moved,
-                "report": str(result.report_path or ""),
-                "errors": result.errors,
-            })
-        except Exception as e:
-            _log(f"uninstall_app error: {e}")
-            return json.dumps({"success": False, "error": str(e)})
+    def _uninstall_plan(self, identifier: str, also_remove_app: bool):
+        ident = str(identifier or "").strip()
+        if not ident:
+            raise ValueError("No app specified")
+        if ident.startswith("/System/"):
+            raise ValueError("System apps cannot be uninstalled")
+        from localclean.uninstaller import get_app_info, build_uninstall_plan
+        info = get_app_info(ident)
+        if not info:
+            raise ValueError("App not found")
+        if info.path and str(info.path).startswith("/System/"):
+            raise ValueError("System apps cannot be uninstalled")
+        return info, build_uninstall_plan(info, include_app=bool(also_remove_app))
 
     def preview_uninstall(self, identifier: str, also_remove_app: bool = False) -> str:
-        """Dry-run leftover list for the confirm modal."""
+        """Dry-run leftover list for the confirm modal, split by who can remove it."""
         try:
-            from localclean.uninstaller import get_app_info, build_uninstall_plan
             from localclean.core.executor import human_size
-            info = get_app_info(str(identifier or "").strip())
-            if not info:
-                return json.dumps({"success": False, "error": "App not found"})
-            plan = build_uninstall_plan(info, include_app=bool(also_remove_app))
+            from localclean.uninstaller import find_vendor_uninstaller, split_admin_items
+            info, plan = self._uninstall_plan(identifier, also_remove_app)
+            user, admin = split_admin_items(plan)
+            vendor = find_vendor_uninstaller(info)
             return json.dumps({
                 "success": True,
                 "name": info.name,
                 "count": len(plan),
                 "bytes": sum(i.size_bytes for i in plan),
                 "size": human_size(sum(i.size_bytes for i in plan)),
-                "items": [str(i.path) for i in plan[:20]],
+                "items": [str(i.path) for i in user[:20]],
+                "user_count": len(user),
+                "admin_count": len(admin),
+                "admin_items": [str(i.path) for i in admin[:20]],
+                "vendor_uninstaller": str(vendor) if vendor else "",
+            })
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
+    def uninstall_app(self, identifier: str, also_remove_app: bool = False,
+                      include_admin: bool = False) -> str:
+        """Move leftovers (and optionally the .app) to Trash.
+
+        System-owned items are only touched when include_admin is true; then
+        macOS shows its own password dialog. The result says exactly what
+        moved and what is still there.
+        """
+        _log(f"uninstall_app({identifier}, also_remove_app={also_remove_app}, admin={include_admin})")
+        try:
+            from localclean.core.executor import execute_trash_plan
+            from localclean.uninstaller import split_admin_items
+            info, plan = self._uninstall_plan(identifier, also_remove_app)
+            if not plan:
+                return json.dumps({"success": True, "moved": 0, "total": 0,
+                                   "message": "No leftovers found", "still_present": []})
+            user, admin = split_admin_items(plan)
+            moved, errors, report = 0, [], ""
+            if user:
+                result = execute_trash_plan(
+                    user, dry_run=False,
+                    task_name=f"uninstall_{info.name.lower().replace(' ', '_')}",
+                    force=True,
+                )
+                moved += result.items_moved
+                errors += result.errors or []
+                report = str(result.report_path or "")
+            if admin and include_admin:
+                from localclean.protect import _admin_trash
+                ok, msg = _admin_trash([i.path for i in admin])
+                if not ok:
+                    errors.append(msg)
+            still = [str(i.path) for i in plan if i.path.exists()]
+            moved = len(plan) - len(still)
+            return json.dumps({
+                "success": True,
+                "moved": moved,
+                "total": len(plan),
+                "still_present": still[:30],
+                "skipped_admin": len(admin) if not include_admin else 0,
+                "report": report,
+                "errors": errors,
+            })
+        except Exception as e:
+            _log(f"uninstall_app error: {e}")
+            return json.dumps({"success": False, "error": str(e)})
+
+    # ── Opening things in macOS (no Terminal) ──────────────────────────────
+
+    _SETTINGS_URLS = {
+        "login_items": "x-apple.systempreferences:com.apple.LoginItems-Settings.extension",
+        "software_update": "x-apple.systempreferences:com.apple.Software-Update-Settings.extension",
+        "app_store_updates": "macappstore://showUpdatesPage",
+    }
+
+    def open_settings(self, which: str) -> str:
+        url = self._SETTINGS_URLS.get(str(which))
+        if not url:
+            return json.dumps({"success": False, "error": "Unknown settings page"})
+        r = subprocess.run(["open", url], capture_output=True, text=True, timeout=10)
+        return json.dumps({"success": r.returncode == 0, "error": r.stderr.strip()})
+
+    def open_uninstaller(self, path: str) -> str:
+        """Open an app's own uninstaller (must be an existing '*ninstall*.app')."""
+        p = Path(str(path))
+        if not (p.suffix == ".app" and "ninstall" in p.name and p.exists()):
+            return json.dumps({"success": False, "error": "Not an uninstaller app"})
+        r = subprocess.run(["open", str(p)], capture_output=True, text=True, timeout=10)
+        return json.dumps({"success": r.returncode == 0, "error": r.stderr.strip()})
+
+    def reveal(self, path: str) -> str:
+        """Show an app or folder in Finder (Applications or home only)."""
+        p = Path(str(path))
+        if not p.exists() or not str(p).startswith(("/Applications/", str(Path.home()))):
+            return json.dumps({"success": False, "error": "Not found"})
+        r = subprocess.run(["open", "-R", str(p)], capture_output=True, text=True, timeout=10)
+        return json.dumps({"success": r.returncode == 0, "error": r.stderr.strip()})
+
+    # ── Security updates ───────────────────────────────────────────────────
+
+    def updates_status(self) -> str:
+        """Last saved updates check (no network) + live auto-update switches."""
+        try:
+            from localclean.maintenance.updates import health_row, load_cache, read_auto_settings
+            cache = load_cache()
+            live = read_auto_settings()
+            status, details, _, _ = health_row(cache, live)
+            return json.dumps({"cached": bool(cache), "report": cache or {},
+                               "status": status, "summary": details})
+        except Exception as e:
+            return json.dumps({"cached": False, "error": str(e), "status": "unknown", "summary": ""})
+
+    def updates_check(self, verify_signatures: bool = False) -> str:
+        """Run the full check (contacts Apple; ~1 min, longer with signatures)."""
+        _log(f"updates_check(signatures={verify_signatures})")
+        try:
+            from localclean.maintenance.updates import run_updates_check
+            run_updates_check(online=True, signatures=bool(verify_signatures))
+            return self.updates_status()
+        except Exception as e:
+            _log(f"updates_check error: {e}")
+            return json.dumps({"cached": False, "error": str(e), "status": "unknown", "summary": ""})
+
+    def brew_upgrade(self, name: str, kind: str = "cask") -> str:
+        """Upgrade one Homebrew cask/formula from a button."""
+        import re as _re
+        name = str(name or "")
+        if not _re.fullmatch(r"[A-Za-z0-9@._+-]+", name):
+            return json.dumps({"success": False, "error": "Invalid name"})
+        from localclean.maintenance.updates import _find_tool
+        brew = _find_tool("brew")
+        if not brew:
+            return json.dumps({"success": False, "error": "Homebrew not found"})
+        cmd = [brew, "upgrade"] + (["--cask"] if kind == "cask" else []) + [name]
+        _log(f"brew_upgrade {cmd}")
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=900,
+                               stdin=subprocess.DEVNULL,
+                               env={**os.environ, "HOMEBREW_NO_ENV_HINTS": "1"})
+        except subprocess.TimeoutExpired:
+            return json.dumps({"success": False, "error": "Timed out after 15 minutes"})
+        out = (r.stdout + r.stderr).strip()
+        err = ""
+        if r.returncode != 0:
+            err = out.splitlines()[-1] if out else f"brew exit {r.returncode}"
+            if "sudo" in out.lower() or "password" in out.lower():
+                err = "This update needs your password — run it once in Terminal: brew upgrade --cask " + name
+        return json.dumps({"success": r.returncode == 0, "error": err, "output": out[-1500:]})
+
+    # ── Background Items (System Settings → Login Items) ───────────────────
+
+    def background_items(self) -> str:
+        try:
+            from localclean.maintenance.btm import read_btm, updater_label
+            rep = read_btm()
+            if rep.error:
+                return json.dumps({"success": False, "error": rep.error})
+            orphans = {id(i) for i in rep.orphans()}
+            groups = []
+            for app_name, helpers in rep.groups().items():
+                rows = []
+                for h in helpers:
+                    rows.append({
+                        "name": h.name,
+                        "file": updater_label(h),
+                        "kind": h.item_type.split(" (")[0],
+                        "state": "off" if h.blocked else "on",
+                        "updater": h.is_updater,
+                        "missing": id(h) in orphans,
+                        "system": h.uid in ("-2", "0"),
+                        "last_use": h.last_use,
+                    })
+                groups.append({
+                    "app": app_name,
+                    "helpers": rows,
+                    "on": sum(1 for r in rows if r["state"] == "on"),
+                    "off": sum(1 for r in rows if r["state"] == "off"),
+                    "updater_off": any(r["updater"] and r["state"] == "off" for r in rows),
+                    "missing": sum(1 for r in rows if r["missing"]),
+                })
+            groups.sort(key=lambda g: (not g["updater_off"], not g["missing"], -len(g["helpers"]), g["app"].lower()))
+            return json.dumps({
+                "success": True,
+                "running": len(rep.enabled),
+                "switched_off": len(rep.blocked),
+                "groups": groups,
+                "leftovers": [i.name for i in rep.leftover_hints],
             })
         except Exception as e:
             return json.dumps({"success": False, "error": str(e)})
