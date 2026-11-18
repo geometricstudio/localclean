@@ -4,14 +4,30 @@ Background Task Management (sfltool dumpbtm), macOS 26+.
 `sfltool dump-login-items` was removed in macOS 26. Background Items,
 login items, and SMAppService helpers now live in dumpbtm.
 We list them. We never auto-disable SMAppService items (System Settings).
+
+dumpbtm output is split into "Records for UID N" sections: -2 and 0 are
+system-wide, the logged-in user has their own UID. The same app record can
+appear in several sections, so items are de-duplicated before counting.
+
+Disposition flags, e.g. "[enabled, disallowed, notified]":
+  enabled / disabled   whether the item is registered to run
+  allowed / disallowed the user's switch in System Settings; "disallowed"
+                       means it is switched off and blocked from running,
+                       even though it still shows as enabled.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Callable, Dict, List
+
+SYSTEM_UIDS = ("-2", "0")
+
+_UID_HEADER = re.compile(r"^\s*Records for UID (-?\d+)\s*:.*$", re.M)
+_UPDATER = re.compile(r"update|sparkle", re.I)
 
 
 @dataclass
@@ -24,6 +40,33 @@ class BtmItem:
     url: str = ""
     executable: str = ""
     enabled: bool = False
+    allowed: bool = True
+    uid: str = ""
+    parent: str = ""
+    last_use: str = ""
+
+    @property
+    def active(self) -> bool:
+        """Registered and not switched off by the user."""
+        return self.enabled and self.allowed
+
+    @property
+    def blocked(self) -> bool:
+        """Switched off in System Settings, but still installed."""
+        return self.enabled and not self.allowed
+
+    @property
+    def is_updater(self) -> bool:
+        return bool(_UPDATER.search(f"{self.name} {self.identifier} {self.url}"))
+
+    @property
+    def app_group(self) -> str:
+        """The app this helper belongs to, as System Settings groups it."""
+        return self.parent or self.developer or self.name
+
+    @property
+    def key(self) -> str:
+        return self.identifier or self.url or self.name
 
 
 @dataclass
@@ -31,20 +74,79 @@ class BtmReport:
     items: List[BtmItem] = field(default_factory=list)
     error: str = ""
     raw_available: bool = False
+    current_uid: str = field(default_factory=lambda: str(os.getuid()))
+
+    @property
+    def relevant(self) -> List[BtmItem]:
+        """Items for this user plus system-wide ones, one record per item.
+
+        Records for other users are dropped. When the same item appears in
+        several sections, the current user's record wins.
+        """
+        mine = [i for i in self.items if i.uid in (self.current_uid, "")]
+        system = [i for i in self.items if i.uid in SYSTEM_UIDS]
+        seen: Dict[str, BtmItem] = {}
+        for i in mine + system:
+            seen.setdefault(i.key, i)
+        return list(seen.values())
 
     @property
     def enabled(self) -> List[BtmItem]:
-        return [i for i in self.items if i.enabled]
+        """Items that can actually run (enabled and not switched off)."""
+        return [i for i in self.relevant if i.active]
+
+    @property
+    def blocked(self) -> List[BtmItem]:
+        return [i for i in self.relevant if i.blocked]
+
+    @property
+    def blocked_updaters(self) -> List[BtmItem]:
+        """Switched-off updaters: the app will not patch itself."""
+        return [i for i in self.blocked if i.is_updater]
+
+    def group_name(self, item: BtmItem) -> str:
+        """Readable app name for a helper.
+
+        "Parent Identifier" is often the app record's identifier
+        (e.g. "2.us.zoom.xos"); map it back to that record's name.
+        """
+        if item.parent:
+            for i in self.items:
+                if i.identifier == item.parent:
+                    return i.name
+        return item.app_group
+
+    def groups(self) -> Dict[str, List[BtmItem]]:
+        """Helpers grouped by app (several plists often share one name)."""
+        out: Dict[str, List[BtmItem]] = {}
+        for i in self.relevant:
+            if i.enabled:
+                out.setdefault(self.group_name(i), []).append(i)
+        return out
+
+    def orphans(self, exists: Callable[[str], bool] = os.path.exists) -> List[BtmItem]:
+        """Items whose plist or app (absolute path) no longer exists."""
+        out = []
+        for i in self.relevant:
+            if i.url.startswith("/") and not exists(i.url):
+                out.append(i)
+        return out
 
     @property
     def leftover_hints(self) -> List[BtmItem]:
-        """Items that are usually safe to review for removal."""
+        """Items that are usually safe to review for removal.
+
+        Updaters are never listed here: they keep apps patched. ("armdc" was
+        dropped for that reason: ARMDC is Acrobat's update service.)
+        """
         patterns = (
             "cleanmymac", "macpaw", "uninstaller", "agsservice",
-            "agcinvoker", "adobe.gc", "armdc",
+            "agcinvoker", "adobe.gc",
         )
         out = []
         for i in self.enabled:
+            if i.is_updater and not re.search(r"cleanmymac|macpaw", i.identifier, re.I):
+                continue
             blob = f"{i.name} {i.identifier} {i.developer}".lower()
             if any(p in blob for p in patterns):
                 out.append(i)
@@ -61,7 +163,13 @@ def _field(chunk: str, key: str) -> str:
     return val
 
 
-def parse_dumpbtm(text: str) -> List[BtmItem]:
+def _flags(disposition: str) -> List[str]:
+    m = re.search(r"\[([^\]]*)\]", disposition)
+    inner = m.group(1) if m else disposition
+    return [t.strip().lower() for t in inner.split(",") if t.strip()]
+
+
+def _parse_section(text: str, uid: str) -> List[BtmItem]:
     chunks = re.split(r"\n\s*#\d+:", text)
     items: List[BtmItem] = []
     for chunk in chunks[1:]:
@@ -73,7 +181,7 @@ def parse_dumpbtm(text: str) -> List[BtmItem]:
         if item_type.startswith("developer"):
             continue
         disp = _field(chunk, "Disposition")
-        enabled = "enabled" in disp.lower() and "disabled" not in disp.lower()
+        flags = _flags(disp)
         items.append(
             BtmItem(
                 name=name,
@@ -83,9 +191,24 @@ def parse_dumpbtm(text: str) -> List[BtmItem]:
                 developer=_field(chunk, "Developer Name"),
                 url=_field(chunk, "URL"),
                 executable=_field(chunk, "Executable Path"),
-                enabled=enabled,
+                enabled="enabled" in flags,
+                allowed="disallowed" not in flags,
+                uid=uid,
+                parent=_field(chunk, "Parent Identifier"),
+                last_use=_field(chunk, "Last Use"),
             )
         )
+    return items
+
+
+def parse_dumpbtm(text: str) -> List[BtmItem]:
+    headers = list(_UID_HEADER.finditer(text))
+    if not headers:
+        return _parse_section(text, uid="")
+    items: List[BtmItem] = []
+    for n, h in enumerate(headers):
+        end = headers[n + 1].start() if n + 1 < len(headers) else len(text)
+        items.extend(_parse_section(text[h.end():end], uid=h.group(1)))
     return items
 
 
@@ -119,13 +242,22 @@ def read_btm(timeout: int = 25) -> BtmReport:
     return report
 
 
+def updater_label(item: BtmItem) -> str:
+    """Plist file name (more specific than the shared display name)."""
+    return item.url.rsplit("/", 1)[-1] if item.url else (item.identifier or item.name)
+
+
 def summarize_btm(report: BtmReport, limit: int = 12) -> str:
     if report.error:
         return f"Background Items: could not read ({report.error})"
-    enabled = report.enabled
     lines = [
-        f"Background Items (dumpbtm): {len(enabled)} enabled / {len(report.items)} total",
+        f"Background Items (dumpbtm): {len(report.enabled)} running, "
+        f"{len(report.blocked)} switched off but still installed",
     ]
+    for i in report.blocked_updaters[:limit]:
+        lines.append(
+            f"  ! Updater switched off: {report.group_name(i)} ({updater_label(i)}) — app won't patch itself"
+        )
     leftovers = report.leftover_hints
     if leftovers:
         lines.append("Worth reviewing (leftovers / licence checkers):")

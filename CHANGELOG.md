@@ -11,6 +11,47 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+### Fixed
+- `agents` no longer pre-selects auto-updaters (Sparkle, `*updater*`) for removal;
+  updaters keep apps patched and are now marked "keep for security". A leftover
+  app's updater (e.g. CleanMyMac) is still flagged.
+- The agent remove/keep rules existed twice (CLI and dashboard) and could drift;
+  `maintenance/agents.recommend_agent` is now the only copy.
+- `agents --execute` stops each trashed agent with `launchctl bootout` instead of
+  leaving it running until logout, and no longer says "Removed" after you cancel
+  at the second confirmation.
+- Background Items parsing (checked against a real macOS 27 `sfltool dumpbtm`):
+  records are read per UID, other users' records are dropped and an app listed
+  under several UIDs is counted once. `[enabled, disallowed]` items were counted
+  as enabled; they are switched off in System Settings and now count as
+  "switched off but still installed".
+- Acrobat's update service (ARMDC) is no longer listed as a leftover to review.
+
+### Added
+- `localclean updates`: read-only security update status. Pending macOS/Apple
+  updates via `softwareupdate --list` (on Apple silicon this covers firmware),
+  the automatic-update switches (Security Responses and XProtect data switched
+  off are flagged as urgent), when XProtect last changed, outdated Homebrew
+  casks/formulae and App Store apps (when `brew` / `mas` are installed), app
+  updaters switched off in Login Items, and third-party apps unchanged for over
+  a year. `--verify-signatures` adds `codesign --verify --deep --strict` per app
+  (catches bundles broken by tampering, or by `ubinary`/`languages`).
+  `--offline` skips Apple/App Store; `--json` for the dashboard.
+- Health checklist: "Security updates" row, from the last `updates` result plus
+  a live read of the auto-update switches (no network, so the 60s menu bar poll
+  stays cheap).
+- Hardware profile reads the system firmware version.
+- `agents --btm` groups helpers by app (several helpers share one name in System
+  Settings, which looks like duplicates), explains that switching an item off
+  doesn't remove it, warns when an app's updater is switched off, and lists
+  items whose plist or app no longer exists.
+
+### Tests
+- `tests/test_updates.py`: softwareupdate / mas / brew parsers, auto-update
+  settings, install history, findings and the health row.
+- `tests/test_agents_btm.py`: multi-UID parsing, disallowed handling, grouping,
+  orphan detection, updater recommendations and `launchctl bootout` target.
+
 ## [0.2.2] - 2026-10-22
 
 ### Fixed

@@ -128,6 +128,14 @@ def compute_health() -> HealthReport:
         rows.append(ChecklistRow("Load", "ok", load_detail, ""))
 
     try:
+        from localclean.maintenance.updates import health_row, load_cache, read_auto_settings
+        status, details, action, penalty = health_row(load_cache(), read_auto_settings())
+        score -= penalty
+        rows.append(ChecklistRow("Security updates", status, details, action))
+    except Exception:
+        rows.append(ChecklistRow("Security updates", "unknown", "Unknown", "localclean updates"))
+
+    try:
         agents_dir = Path.home() / "Library" / "LaunchAgents"
         count = len(list(agents_dir.glob("*.plist"))) if agents_dir.exists() else 0
         if count > 8:

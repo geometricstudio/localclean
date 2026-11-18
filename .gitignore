@@ -38,3 +38,6 @@ config.toml
 # macOS
 .DS_Store
 *.log
+
+# Diagnostic dumps (list installed software — keep local)
+dumpbtm*.txt

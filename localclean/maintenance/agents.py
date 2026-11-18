@@ -9,6 +9,7 @@ This is one of the highest real-world performance wins on macOS.
 
 from __future__ import annotations
 
+import os
 import plistlib
 import re
 import subprocess
@@ -19,12 +20,11 @@ from typing import List, Optional, Tuple
 from localclean.core.executor import TrashItem
 
 
+# Single source of truth for agent recommendations (CLI and dashboard).
 REMOVE_PATTERNS = [
-    r"cleanmymac", r"macpaw",
-    r"\.uninstaller",
-    r"adobe\.gc", r"adobe\.gco", r"adobe\.invoker",
-    r"sparkle",
-    r"updater(?!service)",
+    r"cleanmymac", r"macpaw",           # CleanMyMac leftovers
+    r"\.uninstaller",                   # Uninstaller running permanently
+    r"adobe\.gc", r"adobe\.gco", r"adobe\.invoker",  # Adobe licence checker
 ]
 KEEP_PATTERNS = [
     r"localclean",
@@ -34,6 +34,8 @@ KEEP_PATTERNS = [
     r"figma",
     r"lmstudio",
 ]
+# Updaters keep apps patched against security flaws. Never pre-select them.
+UPDATER_PATTERN = r"update|sparkle"
 
 
 def recommend_agent(label: str) -> Tuple[str, str]:
@@ -48,10 +50,27 @@ def recommend_agent(label: str) -> Tuple[str, str]:
                 return "remove", "CleanMyMac leftover"
             if re.search(r"\.uninstaller", low):
                 return "remove", "Uninstaller running permanently"
-            if re.search(r"adobe\.gc|adobe\.invoker", low):
-                return "remove", "Adobe licence checker"
-            return "remove", "Recommended for removal"
+            return "remove", "Adobe licence checker (phones home)"
+    # Checked after REMOVE so a leftover's updater (e.g. CleanMyMac) still goes.
+    if re.search(UPDATER_PATTERN, low):
+        return "keep", "Updater — keeps the app patched (keep for security)"
     return "keep", "Background service"
+
+
+def bootout_user_agent(label: str) -> bool:
+    """Stop a loaded user LaunchAgent now, instead of at next logout.
+
+    Returns True if launchctl reported success. Safe to call for an agent
+    that is not loaded (launchctl just fails).
+    """
+    try:
+        r = subprocess.run(
+            ["launchctl", "bootout", f"gui/{os.getuid()}/{label}"],
+            capture_output=True, text=True, timeout=8,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
 
 
 def serialize_user_agents() -> list:
@@ -85,6 +104,7 @@ def list_user_launch_agents() -> List[LaunchAgent]:
     if not agents_dir.exists():
         return agents
 
+    uid = os.getuid()
     for plist_path in agents_dir.glob("*.plist"):
         try:
             with open(plist_path, "rb") as f:
@@ -95,7 +115,6 @@ def list_user_launch_agents() -> List[LaunchAgent]:
             # Check if loaded (best effort)
             loaded = False
             try:
-                uid = subprocess.check_output(["id", "-u"], text=True).strip()
                 out = subprocess.run(
                     ["launchctl", "print", f"gui/{uid}/{label}"],
                     capture_output=True,

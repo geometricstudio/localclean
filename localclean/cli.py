@@ -818,6 +818,123 @@ def protect(
 
 
 @app.command()
+def updates(
+    ctx: typer.Context,
+    offline: bool = typer.Option(
+        False, "--offline",
+        help="Skip checks that contact Apple / the App Store (softwareupdate, mas).",
+    ),
+    verify_signatures: bool = typer.Option(
+        False, "--verify-signatures",
+        help="Also run codesign --verify on every app in /Applications (slow).",
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Print the result as JSON."),
+):
+    """
+    Security update status — macOS + firmware, XProtect, and your apps.
+
+    Read-only: nothing is installed or changed. On Apple silicon, firmware
+    updates come inside macOS updates, so the macOS check covers both.
+
+    Checks:
+      - Pending macOS / Apple updates (softwareupdate --list; contacts Apple)
+      - Automatic update switches, incl. Security Responses and XProtect data
+      - When XProtect's malware definitions last changed
+      - Outdated Homebrew casks/formulae and App Store apps (if brew / mas installed)
+      - App updaters you switched off in Login Items
+      - Third-party apps unchanged for over a year (offline hint)
+      - With --verify-signatures: apps whose code signature is broken
+
+    Examples:
+        localclean updates                      # full check (~1 min)
+        localclean updates --offline            # no network
+        localclean updates --verify-signatures  # + signature check (slow)
+    """
+    import json as _json
+    import sys as _sys
+    from localclean.maintenance.updates import run_updates_check
+
+    if as_json:
+        real_stdout = _sys.stdout
+        _sys.stdout = _sys.stderr
+        try:
+            report = run_updates_check(online=not offline, signatures=verify_signatures)
+        finally:
+            _sys.stdout = real_stdout
+        print(_json.dumps(report.to_json(), indent=2))
+        return
+
+    console.print(Panel.fit(
+        "[bold magenta]localclean updates[/] — security update status\n"
+        "[dim]Read-only. Nothing is installed or changed.[/]",
+        border_style="magenta",
+    ))
+    msg = "Checking"
+    if not offline:
+        msg += " with Apple (can take a minute)"
+    if verify_signatures:
+        msg += ", verifying app signatures"
+    with console.status(f"[dim]{msg}…[/]"):
+        report = run_updates_check(online=not offline, signatures=verify_signatures)
+
+    fw = f" · firmware {report.firmware}" if report.firmware else ""
+    rprint(f"\nmacOS {report.macos_version} ({report.build}){fw}")
+    if report.online_checked and not any(p.is_macos for p in report.pending):
+        rprint("[green]✓ macOS is up to date[/]" + (" [dim](firmware included)[/]" if report.apple_silicon else ""))
+    if report.apple_silicon:
+        rprint("[dim]Apple silicon: firmware updates arrive with macOS updates.[/]")
+    if report.xprotect_version or report.xprotect_last_change:
+        rprint(f"XProtect: {report.xprotect_version or '?'}"
+               f"  [dim]last changed {report.xprotect_last_change[:10] or 'unknown'}[/]")
+
+    auto = report.auto_settings
+    from localclean.maintenance.updates import AUTO_SETTINGS
+    rprint("\n[bold]Automatic updates[/]")
+    for key, label, _ in AUTO_SETTINGS:
+        v = auto.get(key)
+        mark = "[green]on[/]" if v else "[red]off[/]" if v is False else "[dim]on (macOS default)[/]"
+        rprint(f"  {label}: {mark}")
+
+    findings = report.findings()
+    order = {"bad": 0, "warn": 1, "info": 2}
+    findings.sort(key=lambda f: order.get(f.severity, 3))
+    actionable = [f for f in findings if f.severity != "info"]
+    info = [f for f in findings if f.severity == "info"]
+
+    if actionable:
+        table = Table(title="Needs attention", show_lines=False, expand=True)
+        table.add_column("", width=2)
+        table.add_column("Area", style="bold", width=14)
+        table.add_column("Finding")
+        table.add_column("What to do", style="dim")
+        for f in actionable:
+            icon = "[red]●[/]" if f.severity == "bad" else "[yellow]●[/]"
+            table.add_row(icon, f.area, f.text, f.action)
+        console.print()
+        console.print(table)
+    else:
+        rprint("\n[green]✓ Nothing needs attention.[/]")
+
+    if info:
+        rprint("\n[bold]For your information[/]")
+        for f in info[:15]:
+            rprint(f"  • {f.text}  [dim]{f.action}[/]")
+        if len(info) > 15:
+            rprint(f"  [dim]… and {len(info) - 15} more (see --json)[/]")
+
+    notes = [n for n in (report.brew_note and f"Homebrew: {report.brew_note}",
+                         report.mas_note and f"App Store: {report.mas_note}") if n]
+    if not report.online_checked and not offline and report.online_error:
+        notes.append(f"macOS check failed: {report.online_error}")
+    if offline:
+        notes.append("macOS update check skipped (--offline)")
+    if not verify_signatures:
+        notes.append("App signatures not checked (add --verify-signatures)")
+    for n in notes:
+        rprint(f"[dim]{n}[/]")
+
+
+@app.command()
 def space(ctx: typer.Context):
     """Folder size map of home + Mail downloads + iOS backups (read-only)."""
     from localclean.categories.space import hidden_space_targets, home_space_map
@@ -962,49 +1079,15 @@ def agents(
     from localclean.maintenance.agents import list_user_launch_agents, build_launch_agents_trash_plan, try_list_login_items
     from localclean.core.executor import execute_trash_plan
     from rich.prompt import Prompt
-    import re
 
-    # ── Smart default rules ────────────────────────────────────────────────
-    # Labels matching these patterns are pre-selected for removal by default.
-    REMOVE_PATTERNS = [
-        r"cleanmymac", r"macpaw",          # CleanMyMac — leaving
-        r"\.uninstaller",                   # Any permanently-running uninstaller
-        r"adobe\.gc",                       # Adobe Genuine Check (phones home)
-        r"adobe\.gco",
-        r"adobe\.invoker",
-        r"sparkle",                         # Generic auto-update daemons
-        r"updater(?!service)",              # Updaters (not UpdateService)
-    ]
-    KEEP_PATTERNS = [
-        r"localclean",                      # Our own tool (incl. menubar plist)
-        r"grammarly.*shepherd",             # Grammarly active service
-        r"grammarly.*updateservice",        # Grammarly active service
-        r"logi",                            # Logitech peripherals
-        r"figma",                           # Design tool
-        r"lmstudio",                        # Local AI models
-    ]
+    # ── Recommendations (shared with the dashboard) ────────────────────────
+    from localclean.maintenance.agents import recommend_agent, bootout_user_agent
 
     def _should_remove(label: str) -> bool:
-        """Return True if this agent is recommended for removal."""
-        low = label.lower()
-        for p in KEEP_PATTERNS:
-            if re.search(p, low):
-                return False
-        for p in REMOVE_PATTERNS:
-            if re.search(p, low):
-                return True
-        return False
+        return recommend_agent(label)[0] == "remove"
 
     def _removal_note(label: str) -> str:
-        """Human-readable reason for the recommendation."""
-        low = label.lower()
-        if re.search(r"cleanmymac|macpaw", low):   return "[dim]CleanMyMac removed — agent no longer needed[/]"
-        if re.search(r"\.uninstaller", low):        return "[dim]Uninstaller running permanently — pointless[/]"
-        if re.search(r"adobe\.gc|adobe\.invoker", low): return "[dim]Adobe licence checker (phones home)[/]"
-        if re.search(r"localclean", low):           return "[dim]Your own tool — keep[/]"
-        if re.search(r"grammarly", low):            return "[dim]Active Grammarly service[/]"
-        if re.search(r"logi", low):                 return "[dim]Logitech peripheral support[/]"
-        return "[dim]Background service[/]"
+        return f"[dim]{recommend_agent(label)[1]}[/]"
 
     # ── Header ─────────────────────────────────────────────────────────────
     console.print(Panel.fit(
@@ -1016,16 +1099,43 @@ def agents(
     # ── Background Items (opt-in: sfltool dumpbtm)
     if btm:
         try:
-            from localclean.maintenance.btm import read_btm
+            from localclean.maintenance.btm import read_btm, updater_label
             report = read_btm()
             if report.error:
                 rprint(f"\n[dim]Background Items: {report.error}[/]")
             else:
                 rprint(
                     f"\n[bold]Background Items:[/] "
-                    f"{len(report.enabled)} enabled / {len(report.items)} total  "
+                    f"{len(report.enabled)} running, "
+                    f"{len(report.blocked)} switched off but still installed  "
                     f"[dim](System Settings → General → Login Items & Extensions)[/]"
                 )
+                multi = {k: v for k, v in report.groups().items() if len(v) > 1}
+                if multi:
+                    rprint(
+                        "[dim]Apps with several helpers (these show as repeated names "
+                        "in System Settings; they are separate items, not duplicates):[/]"
+                    )
+                    for app_name, helpers in sorted(multi.items()):
+                        off = sum(1 for h in helpers if h.blocked)
+                        extra = f", {off} switched off" if off else ""
+                        rprint(f"  • {app_name}: {len(helpers)} helpers{extra}")
+                if report.blocked:
+                    rprint(
+                        "[dim]Switched off ≠ removed: the item stays listed until the app is "
+                        "uninstalled (use its own uninstaller) or its plist is deleted.[/]"
+                    )
+                for item in report.blocked_updaters:
+                    rprint(
+                        f"[yellow]⚠ Updater switched off:[/] {report.group_name(item)} "
+                        f"[dim]({updater_label(item)})[/] — this app will not patch itself. "
+                        "Turn it back on, or update the app by hand."
+                    )
+                orphans = report.orphans()
+                if orphans:
+                    rprint("[yellow]Points to a file that no longer exists (leftover):[/]")
+                    for item in orphans[:12]:
+                        rprint(f"  • {item.name}  [dim]{item.url}[/]")
                 leftovers = report.leftover_hints
                 if leftovers:
                     rprint("[yellow]Leftovers / licence checkers still enabled:[/]")
@@ -1136,10 +1246,23 @@ def agents(
         return
 
     exec_res = execute_trash_plan(plan, dry_run=False, task_name="launch_agents")
+    if not exec_res.executed or not exec_res.items_moved:
+        rprint("[yellow]No agents removed.[/]")
+        return
 
-    rprint(f"\n[green]✓ Removed {len(selected_agents)} agent(s) — recoverable from Trash for ~30 days.[/]")
+    # Stop the ones that actually went to Trash; otherwise they keep running
+    # until the next logout.
+    trashed = [a for a in selected_agents if not a.path.exists()]
+    stopped = [a.label for a in trashed if a.loaded and bootout_user_agent(a.label)]
+
+    rprint(f"\n[green]✓ Removed {len(trashed)} agent(s) — recoverable from Trash for ~30 days.[/]")
+    if stopped:
+        rprint(f"[dim]Stopped now: {', '.join(stopped)}[/]")
+    still = [a.label for a in trashed if a.loaded and a.label not in stopped]
+    if still:
+        rprint(f"[dim]Will stop at next logout: {', '.join(still)}[/]")
     rprint(f"[dim]Report: {exec_res.report_path}[/]")
-    rprint("[dim]Changes take effect after logout or: launchctl unload <plist>[/]")
+    rprint("[dim]If you undo, a restored agent starts again at next login.[/]")
 
 
 

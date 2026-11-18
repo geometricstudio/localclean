@@ -33,6 +33,7 @@ class MachineProfile:
     build: str = ""
     is_apple_silicon: bool = False
     is_mini: bool = False
+    firmware: str = ""
 
 
 @dataclass
@@ -141,6 +142,8 @@ def detect_machine() -> MachineProfile:
                 profile.model_id = s.split(":", 1)[1].strip()
             elif s.startswith("Chip:"):
                 profile.chip = s.split(":", 1)[1].strip()
+            elif s.startswith("System Firmware Version:"):
+                profile.firmware = s.split(":", 1)[1].strip()
             elif s.startswith("Total Number of Cores:"):
                 # e.g. "10 (6 Performance and 4 Efficiency)"
                 m = re.search(
