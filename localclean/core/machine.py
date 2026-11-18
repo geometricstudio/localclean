@@ -47,6 +47,8 @@ class MemorySnapshot:
     wired_bytes: int = 0
     pagesize: int = 16384
     pressure: str = "UNKNOWN"  # NORMAL / MODERATE / HIGH / CRITICAL
+    kernel_level: Optional[int] = None  # kern.memorystatus_vm_pressure_level: 1 normal, 2 warn, 4 critical
+    stale_swap: bool = False  # swap is left over from earlier; nothing is under pressure now
     advice: List[str] = field(default_factory=list)
     raw_pressure: str = ""
 
@@ -249,28 +251,69 @@ def read_memory() -> MemorySnapshot:
     except Exception:
         pass
 
-    # Score for 16 GB unified-memory machines. Swap and compressor are the
-    # honest signals; Apple's free% is shown but not used for pressure.
-    gb_swap = snap.swap_used_bytes / (1024 ** 3)
-    gb_comp = snap.compressor_occupied_bytes / (1024 ** 3)
+    # macOS's own current pressure level — the signal Activity Monitor's
+    # Memory Pressure graph shows (green / yellow / red).
+    try:
+        lvl = int(_sysctl("kern.memorystatus_vm_pressure_level") or "0")
+        snap.kernel_level = lvl if lvl in (1, 2, 4) else None
+    except ValueError:
+        snap.kernel_level = None
+
     mem_gb = snap.total_bytes / (1024 ** 3) if snap.total_bytes else 16
-
-    if gb_swap >= 2.0 or gb_comp >= 4.0:
-        snap.pressure = "CRITICAL"
-    elif gb_swap >= 1.0 or gb_comp >= 3.0:
-        snap.pressure = "HIGH"
-    elif gb_swap >= 0.25 or gb_comp >= 1.5:
-        snap.pressure = "MODERATE"
-    else:
-        snap.pressure = "NORMAL"
-
-    # Extra: if Apple free% is very low, never call it NORMAL
-    if snap.apple_free_pct is not None and snap.apple_free_pct < 15:
-        if snap.pressure == "NORMAL":
-            snap.pressure = "HIGH"
-
+    snap.pressure, snap.stale_swap = grade_memory(
+        swap_gb=snap.swap_used_bytes / (1024 ** 3),
+        comp_gb=snap.compressor_occupied_bytes / (1024 ** 3),
+        kernel_level=snap.kernel_level,
+        apple_free_pct=snap.apple_free_pct,
+    )
     snap.advice = _memory_advice(snap, mem_gb)
     return snap
+
+
+_ORDER = ("NORMAL", "MODERATE", "HIGH", "CRITICAL")
+
+
+def _worst(*levels: str) -> str:
+    return max(levels, key=_ORDER.index)
+
+
+def grade_memory(swap_gb: float, comp_gb: float, kernel_level: Optional[int],
+                 apple_free_pct: Optional[int]) -> Tuple[str, bool]:
+    """Memory pressure for 16 GB unified-memory machines → (pressure, stale_swap).
+
+    Signals, most honest first:
+      - macOS's current pressure level (kernel_level 1 / 2 / 4) — what
+        Activity Monitor's graph shows.
+      - Compressor occupancy — memory being squeezed right now.
+      - Swap used — a lagging signal: macOS leaves pages in swap long after
+        the pressure that put them there has gone. When macOS reports normal
+        pressure and the compressor is quiet, swap alone is "left over" and
+        caps at MODERATE (only from 2 GB). Without the kernel level we fall
+        back to swap thresholds.
+    Apple's free % is never trusted on its own (it counts reclaimable pages
+    as free), but under 15% it rules out NORMAL.
+    """
+    by_comp = ("CRITICAL" if comp_gb >= 4.0 else "HIGH" if comp_gb >= 3.0
+               else "MODERATE" if comp_gb >= 1.5 else "NORMAL")
+
+    stale = False
+    if kernel_level is None:
+        by_kernel = "NORMAL"
+        by_swap = ("CRITICAL" if swap_gb >= 2.0 else "HIGH" if swap_gb >= 1.0
+                   else "MODERATE" if swap_gb >= 0.25 else "NORMAL")
+    else:
+        by_kernel = {4: "CRITICAL", 2: "HIGH"}.get(kernel_level, "NORMAL")
+        if kernel_level == 1 and by_comp == "NORMAL":
+            by_swap = "MODERATE" if swap_gb >= 2.0 else "NORMAL"
+            stale = swap_gb >= 0.25
+        else:
+            by_swap = ("HIGH" if swap_gb >= 2.0 else "MODERATE" if swap_gb >= 0.25
+                       else "NORMAL")
+
+    pressure = _worst(by_kernel, by_comp, by_swap)
+    if apple_free_pct is not None and apple_free_pct < 15 and pressure == "NORMAL":
+        pressure = "HIGH"
+    return pressure, stale and pressure in ("NORMAL", "MODERATE")
 
 
 def _memory_advice(snap: MemorySnapshot, mem_gb: float) -> List[str]:
@@ -289,6 +332,9 @@ def _memory_advice(snap: MemorySnapshot, mem_gb: float) -> List[str]:
         lines.append("Memory is workable but the compressor is busy. Avoid opening another heavy app.")
     else:
         lines.append("Memory pressure looks manageable right now.")
+    if snap.stale_swap:
+        lines.append("Swap in use is left over from earlier — macOS reports normal pressure now "
+                     "and clears it gradually. Not a problem unless pressure rises.")
 
     if tight:
         lines.append("16 GB M-series tips: Safari over Chrome, one Adobe app at a time, don't leave LM Studio loaded.")

@@ -101,6 +101,7 @@ def compute_health() -> HealthReport:
     mem_detail = (
         f"{memory.pressure}"
         f" · swap {human_bytes(memory.swap_used_bytes)}"
+        f"{' (left over)' if getattr(memory, 'stale_swap', False) else ''}"
         f" · compressor {human_bytes(memory.compressor_occupied_bytes)}"
     )
     if memory.apple_free_pct is not None:
