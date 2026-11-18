@@ -567,6 +567,21 @@ def recheck_signature(path: str) -> Optional[dict]:
     return r.to_json()
 
 
+def forget_outdated(name: str, source: str = "") -> Optional[dict]:
+    """Drop one item from the cached outdated list (e.g. after its Update button
+    succeeded), so the Updates tab and health stop showing it until the next
+    full check. Returns the updated cached report, or None if there is no cache.
+    """
+    cache = load_cache()
+    if cache is None:
+        return None
+    r = report_from_dict(cache)
+    r.outdated = [o for o in r.outdated
+                  if not (o.name == name and (not source or o.source == source))]
+    save_cache(r)
+    return r.to_json()
+
+
 def run_updates_check(online: bool = True, signatures: bool = False) -> UpdatesReport:
     from localclean.core.machine import detect_machine
 

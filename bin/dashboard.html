@@ -856,6 +856,11 @@ function brewUpgrade(name, kind, btnId) {
     if (d.success) {
       if (btn) { btn.textContent = 'Updated'; btn.className = 'exec-btn done'; }
       showToast(name + ' updated', 'success');
+      if (d.status) {
+        upd.data = d.status; upd.loaded = true;
+        paintSecurityBadge();
+        if (activeTab === 'updates') renderUpdates();
+      }
     } else {
       if (btn) { btn.disabled = false; btn.textContent = 'Update'; }
       showInfo('Could not update ' + name, esc(d.error || 'Unknown error'));

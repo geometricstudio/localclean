@@ -355,7 +355,16 @@ class DashboardApi:
             err = out.splitlines()[-1] if out else f"brew exit {r.returncode}"
             if "sudo" in out.lower() or "password" in out.lower():
                 err = "This update needs your password — run it once in Terminal: brew upgrade --cask " + name
-        return json.dumps({"success": r.returncode == 0, "error": err, "output": out[-1500:]})
+        status = None
+        if r.returncode == 0:
+            try:
+                from localclean.maintenance.updates import forget_outdated
+                if forget_outdated(name, "brew-cask" if kind == "cask" else "brew-formula") is not None:
+                    status = json.loads(self.updates_status())
+            except Exception as e:
+                _log(f"forget_outdated failed: {e}")
+        return json.dumps({"success": r.returncode == 0, "error": err,
+                           "output": out[-1500:], "status": status})
 
     # ── Background Items (System Settings → Login Items) ───────────────────
 
