@@ -1,33 +1,30 @@
-#!/usr/bin/env python3
 """
 Stealth Menu Bar Companion for localclean (Mac Mini focused)
 
-Design goals (as requested):
-- Starts completely hidden or with a minimal icon.
-- Only appears or changes when there are actionable issues.
-- Shows specific, clear indicators in the menu.
-- All real work is done by calling the existing safe `localclean` CLI.
-- Very lightweight (rumps + simple polling).
-
-How it works:
-- Every 60 seconds it quietly runs `localclean health`.
-- If the health score is good AND no major issues → the menu bar icon is hidden.
-- If score drops, uptime is high, memory pressure, too many agents, etc. → icon appears with a clear visual signal.
-- Click the icon → see exactly what’s wrong + direct safe action buttons.
+- Hidden until something needs attention; then one dot: 🔴 red issue, 🟡 amber
+  issue or a cache worth cleaning.
+- Every 60 s it runs `python -m localclean.menubar_status` in the background —
+  the same health results the dashboard uses (compute_health), as JSON — so
+  the menu never freezes and never depends on printed wording.
+- Each issue in the menu is clickable: it opens the dashboard tab that fixes
+  it, a read-only Terminal view, or a dialog with the suggested action.
+- Cache clean-ups appear only when that cache is over 1 GB (sizes are
+  re-measured every 30 minutes, or on "Check now").
+- All real work is still done by the existing safe `localclean` CLI.
 
 Usage:
     cd ~/Projects/localclean
     source .venv/bin/activate
     python3 bin/localclean-menubar.py
 
-To run at login (recommended):
-    See instructions at the bottom of this file.
+To run at login: see the instructions at the bottom of this file.
 """
 
-import re
+import json
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 _PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -39,11 +36,22 @@ from localclean.menubar_actions import (
     agents_command,
     browser_caches_command,
     diagnostics_command,
+    issue_terminal_actions,
     memory_relief_command,
     smooth_command,
 )
+from localclean.menubar_status import (
+    big_caches,
+    human,
+    indicator,
+    issues_from_status,
+)
 
 import rumps
+
+CHECK_EVERY_S = 60
+CACHE_EVERY_S = 30 * 60
+STATUS_TIMEOUT_S = 90
 
 
 class LocalCleanMenubar(rumps.App):
@@ -52,101 +60,70 @@ class LocalCleanMenubar(rumps.App):
             "localclean",
             icon=None,           # We control visibility manually
             title="",            # Hidden by default
-            quit_button="Quit localclean"
+            quit_button=None,    # Our own Quit item lives in the rebuilt menu
         )
-
-        # We will completely rebuild the menu when issues appear
         self.menu = []
 
-        # Start checking status
-        rumps.Timer(self.check_status, 60).start()
-        self.check_status(None)  # initial check
+        self._lock = threading.Lock()
+        self._busy = False
+        self._pending = None          # finished status waiting for the main thread
+        self._caches = {}             # last measured cache sizes
+        self._caches_at = 0.0
+        self._force_caches = False
+
+        # Main-thread timers: one starts background checks, one applies results.
+        rumps.Timer(self.check_status, CHECK_EVERY_S).start()
+        rumps.Timer(self._apply_pending, 2).start()
+        self.check_status(None)
 
     # ------------------------------------------------------------------
-    # Status checking
+    # Status checking (background thread → main thread)
     # ------------------------------------------------------------------
     def check_status(self, _):
-        """Quietly check health and decide whether to show the icon."""
+        with self._lock:
+            if self._busy:
+                return
+            self._busy = True
+        want_caches = self._force_caches or (time.time() - self._caches_at) > CACHE_EVERY_S
+        self._force_caches = False
+        threading.Thread(target=self._collect, args=(want_caches,), daemon=True).start()
+
+    def _collect(self, want_caches: bool):
+        status = None
         try:
             project_dir = Path(self._get_project_dir())
             venv_python = project_dir / ".venv" / "bin" / "python"
-            cli_script = project_dir / "localclean.py"
-
-            result = subprocess.run(
-                [str(venv_python), str(cli_script), "health"],
-                capture_output=True,
-                text=True,
-                timeout=15,
-            )
-            output = (result.stdout or "") + "\n" + (result.stderr or "")
-
-            score = self._parse_health_score(output)
-            issues = self._detect_issues(output, score)
-
-            if issues:
-                self._show_icon_with_issues(issues, score)
-            else:
-                self._hide_icon()
-
+            cmd = [str(venv_python), "-m", "localclean.menubar_status"]
+            if want_caches:
+                cmd.append("--caches")
+            r = subprocess.run(cmd, capture_output=True, text=True,
+                               timeout=STATUS_TIMEOUT_S, cwd=str(project_dir))
+            status = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else None
+            if status is None or status.get("error"):
+                print(f"[localclean-menubar] status error: {(status or {}).get('error') or r.stderr[-300:]}")
+                status = None
         except Exception as e:
-            # Keep it stealthy — only log to console
             print(f"[localclean-menubar] Status check error: {e}")
+        with self._lock:
+            if status is not None:
+                self._pending = status
+            self._busy = False
 
-    def _parse_health_score(self, output: str) -> int:
-        match = re.search(r"Health Score:\s*(\d+)/100", output)
-        return int(match.group(1)) if match else 100
-
-    def _detect_issues(self, output: str, score: int) -> list[str]:
-        """Return a list of human-readable issues."""
-        issues = []
-
-        if score < 70:
-            issues.append(f"Overall health low ({score}/100)")
-
-        # Uptime — health prints "N days"
-        match = re.search(r"Uptime[^\n]*?(\d+)\s*days", output, re.IGNORECASE)
-        if match and int(match.group(1)) >= 10:
-            issues.append(f"Uptime {match.group(1)} days — restart recommended")
-
-        # Memory — swap/compressor pressure, not Apple free %
-        if re.search(r"Memory[^\n]*(CRITICAL|HIGH)", output):
-            issues.append("Memory pressure elevated (swap/compressor)")
-
-        # Sleep prevention / external drives
-        if "blockers" in output.lower() or "externalmedia" in output.lower() or "preventing sleep" in output.lower():
-            if re.search(r"Sleep[^\n]*(❌|⚠️|bad|warn|\d+ blockers)", output, re.IGNORECASE):
-                issues.append("External drives or processes blocking sleep")
-
-        # Launch agents
-        match = re.search(r"(\d+)\s*user agents", output, re.IGNORECASE)
-        if match and int(match.group(1)) > 7:
-            issues.append(f"{match.group(1)} background Launch Agents active")
-
-        # Storage
-        if "storage" in output.lower() and ("❌" in output or "low" in output.lower()):
-            issues.append("Storage space getting low")
-
-        # Specific cache visibility (Safari, Adobe, etc.)
-        try:
-            project_dir = Path(self._get_project_dir())
-            venv_python = project_dir / ".venv" / "bin" / "python"
-            cli = project_dir / "localclean.py"
-
-            # Quick size check for browser + adobe caches
-            cache_result = subprocess.run(
-                [str(venv_python), str(cli), "memory"],
-                capture_output=True, text=True, timeout=8, cwd=str(project_dir)
-            )
-            cache_out = cache_result.stdout.lower()
-
-            if "browser" in cache_out and any(x in cache_out for x in ["mb", "gb"]):
-                issues.append("Browser caches (Safari/Chrome/etc.) may need cleaning")
-            if "adobe" in cache_out and any(x in cache_out for x in ["mb", "gb"]):
-                issues.append("Adobe caches may need cleaning")
-        except Exception:
-            pass
-
-        return issues
+    def _apply_pending(self, _):
+        with self._lock:
+            status, self._pending = self._pending, None
+        if status is None:
+            return
+        if status.get("caches") is not None:
+            self._caches = status["caches"]
+            self._caches_at = time.time()
+        issues = issues_from_status(status)
+        caches = big_caches(self._caches)
+        dot = indicator(issues, caches)
+        if dot:
+            self._show_menu(status, issues, caches, dot)
+        else:
+            self._hide_icon()
 
     # ------------------------------------------------------------------
     # Icon visibility & menu
@@ -156,59 +133,65 @@ class LocalCleanMenubar(rumps.App):
         self.icon = None
         self.title = ""
 
-    def _show_icon_with_issues(self, issues: list[str], score: int):
-        """Make the icon visible with ONE clean visual signal.
-        Only the status symbol shows in the menu bar (no rocket icon).
-        """
-        # Choose a single, clear indicator
-        if score < 55 or len(issues) >= 3:
-            indicator = "🔴"
-        elif score < 70:
-            indicator = "🟡"
-        else:
-            indicator = "🟠"
+    def _show_menu(self, status: dict, issues, caches: dict, dot: str):
+        self.title = dot
+        self.icon = None
 
-        self.title = indicator
-        self.icon = None   # Force single indicator only
-
-        # Build a clean, visual, scannable menu focused on specific cleanups
-        menu_items = [
-            rumps.MenuItem(f"Mac Mini Health: {score}/100"),
+        items = [
+            rumps.MenuItem(f"Mac Mini Health: {status.get('score', '?')}/100 · {status.get('label', '')}"),
+            rumps.MenuItem(f"Checked {status.get('checked_at', '?')}"),
             None,
         ]
 
-        # Issues section
-        menu_items.append(rumps.MenuItem("Issues:"))
-        for issue in issues:
-            menu_items.append(rumps.MenuItem(f"   {issue}"))
+        if issues:
+            items.append(rumps.MenuItem("Needs attention:"))
+            for issue in issues:
+                mark = "🔴" if issue.status == "bad" else "🟡"
+                items.append(rumps.MenuItem(f"   {mark} {issue.text}",
+                                            callback=self._issue_callback(issue)))
+            items.append(None)
 
-        menu_items.append(None)
+        if caches:
+            items.append(rumps.MenuItem("Caches to clean:"))
+            if "browser" in caches:
+                items.append(rumps.MenuItem(f"   🧹 Browser caches ({human(caches['browser'])})",
+                                            callback=self.run_browser_caches))
+            if "adobe" in caches:
+                items.append(rumps.MenuItem(f"   🎨 Adobe caches ({human(caches['adobe'])})",
+                                            callback=self.run_adobe_caches))
+            items.append(None)
 
-        # === Specific cache cleanups the user wants to see ===
-        menu_items.append(rumps.MenuItem("Caches to Clean:"))
-        menu_items.append(rumps.MenuItem("   🧹 Safari / Chrome / Browser caches", callback=self.run_browser_caches))
-        menu_items.append(rumps.MenuItem("   🎨 Adobe caches (Photoshop, etc.)", callback=self.run_adobe_caches))
+        items.append(rumps.MenuItem("   📊 Open Dashboard", callback=self.open_dashboard))
+        items.append(rumps.MenuItem("   🔄 Check now", callback=self.check_now))
+        items.append(None)
 
-        menu_items.append(None)
+        items.append(rumps.MenuItem("Other actions:"))
+        items.append(rumps.MenuItem("   ✨ Full Smoothness Tune", callback=self.run_smooth))
+        items.append(rumps.MenuItem("   🧠 Relieve memory pressure", callback=self.run_memory_relief))
+        items.append(rumps.MenuItem("   🔍 Full Diagnostics", callback=self.open_diagnostics))
+        items.append(rumps.MenuItem("   ⚙️ Review Launch Agents", callback=self.run_agents))
 
-        # Dashboard
-        menu_items.append(rumps.MenuItem("   📊 Open Dashboard", callback=self.open_dashboard))
-
-        menu_items.append(None)
-
-        # Other quick actions
-        menu_items.append(rumps.MenuItem("Other Actions:"))
-        menu_items.append(rumps.MenuItem("   ✨ Full Smoothness Tune", callback=self.run_smooth))
-        menu_items.append(rumps.MenuItem("   🧠 Relieve memory pressure", callback=self.run_memory_relief))
-        menu_items.append(rumps.MenuItem("   🔍 Full Diagnostics", callback=self.open_diagnostics))
-        menu_items.append(rumps.MenuItem("   ⚙️ Review Launch Agents", callback=self.run_agents))
-
-        menu_items.append(None)
-        menu_items.append(rumps.MenuItem("Quit localclean", callback=self.quit_app))
+        items.append(None)
+        items.append(rumps.MenuItem("Quit localclean", callback=self.quit_app))
 
         self.menu.clear()
-        for item in menu_items:
+        for item in items:
             self.menu.add(item)
+
+    def _issue_callback(self, issue):
+        def _cb(_):
+            action = issue.action
+            if action.startswith("tab:"):
+                self._launch_dashboard(action[4:])
+            elif action.startswith("term:") and action[5:] in issue_terminal_actions():
+                self._open_in_terminal(issue_terminal_actions()[action[5:]])
+            else:
+                rumps.alert(title=issue.area, message=issue.detail or issue.text)
+        return _cb
+
+    def check_now(self, _):
+        self._force_caches = True
+        self.check_status(None)
 
     # ------------------------------------------------------------------
     # Actions (all delegate to the real CLI)
@@ -234,20 +217,23 @@ class LocalCleanMenubar(rumps.App):
     # This avoids ugly broken tables in popups.
 
     def open_dashboard(self, _):
-        """Launch the localclean dashboard window in a background thread."""
+        self._launch_dashboard("overview")
+
+    def _launch_dashboard(self, tab: str):
+        """Launch the localclean dashboard window, opening on `tab`."""
         def _launch():
             try:
                 project_dir = self._get_project_dir()
                 venv_python = Path(project_dir) / ".venv" / "bin" / "python"
                 dashboard = Path(project_dir) / "bin" / "localclean-dashboard.py"
                 subprocess.Popen(
-                    [str(venv_python), str(dashboard)],
+                    [str(venv_python), str(dashboard), "--tab", tab],
                     cwd=project_dir,
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
             except Exception as e:
-                rumps.alert(title="Dashboard Error", message=str(e))
+                print(f"[localclean-menubar] Dashboard error: {e}")
         threading.Thread(target=_launch, daemon=True).start()
 
     def run_smooth(self, _):
@@ -336,8 +322,8 @@ if __name__ == "__main__":
 #    - For a perfect menu-bar-only experience (no Dock icon at all), we need to bundle this as a proper .app later (py2app or Swift). For now the emoji in the title is the signal.
 #
 # Notes:
-# - Single indicator (🔴 / 🟡 / 🟠) appears only when there are real issues — stealth by default.
-# - Menu now has a clear "Caches to Clean" section with Safari/Chrome and Adobe items.
+# - Single indicator (🔴 red issue / 🟡 amber issue or big cache) — stealth otherwise.
+# - Issues are clickable; cache clean-ups only appear when a cache is over 1 GB.
 # - Clicking detailed actions (Diagnostics, Launch Agents, etc.) opens Terminal with a working command
 #   so you get nice formatted output instead of broken tables in popups.
 # - The Terminal command activates the venv automatically — no more "command not found".

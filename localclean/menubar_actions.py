@@ -48,3 +48,21 @@ def wired_terminal_actions() -> dict[str, str]:
         "diagnostics": diagnostics_command(),
         "agents": agents_command(),
     }
+
+
+def memory_command() -> str:
+    """Read-only RAM view: which apps cost what. Nothing is purged."""
+    return "localclean memory"
+
+
+def sleep_assertions_command() -> str:
+    """Read-only list of what is keeping the Mac awake."""
+    return "pmset -g assertions"
+
+
+def issue_terminal_actions() -> dict[str, str]:
+    """`term:<id>` targets used by clickable menu-bar issues (all read-only)."""
+    return {
+        "memory": memory_command(),
+        "sleep": sleep_assertions_command(),
+    }

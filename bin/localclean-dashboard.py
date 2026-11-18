@@ -515,7 +515,7 @@ class DashboardApi:
             return json.dumps({"success": False, "error": str(e)})
 
 
-def launch_dashboard(width: int = 980, height: int = 820):
+def launch_dashboard(width: int = 980, height: int = 820, tab: str = "overview"):
     try:
         import webview
     except ImportError:
@@ -534,7 +534,12 @@ def launch_dashboard(width: int = 980, height: int = 820):
 
     # Read HTML at runtime and pass as html= — avoids WebKit file:// caching
     # serving stale versions of dashboard.html after edits
-    html_content = HTML_FILE.read_text(encoding="utf-8").replace("__LC_VERSION__", __version__)
+    from localclean.menubar_status import DASHBOARD_TABS
+    if tab not in DASHBOARD_TABS:
+        tab = "overview"
+    html_content = (HTML_FILE.read_text(encoding="utf-8")
+                    .replace("__LC_VERSION__", __version__)
+                    .replace("__LC_TAB__", tab))
 
     window = webview.create_window(
         title="localclean",
@@ -550,4 +555,7 @@ def launch_dashboard(width: int = 980, height: int = 820):
 
 
 if __name__ == "__main__":
-    launch_dashboard()
+    import argparse
+    ap = argparse.ArgumentParser(description="localclean dashboard")
+    ap.add_argument("--tab", default="overview", help="tab to open on: updates, agents, files, …")
+    launch_dashboard(tab=ap.parse_args().tab)
