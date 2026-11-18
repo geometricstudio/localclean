@@ -49,7 +49,7 @@ def recommend_agent(label: str) -> Tuple[str, str]:
             if re.search(r"cleanmymac|macpaw", low):
                 return "remove", "CleanMyMac leftover"
             if re.search(r"\.uninstaller", low):
-                return "remove", "Uninstaller running permanently"
+                return "remove", "App's uninstall watcher — safe to remove; it may come back when the app updates"
             return "remove", "Adobe licence checker (phones home)"
     # Checked after REMOVE so a leftover's updater (e.g. CleanMyMac) still goes.
     if re.search(UPDATER_PATTERN, low):

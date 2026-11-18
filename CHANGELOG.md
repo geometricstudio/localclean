@@ -12,6 +12,24 @@ correspond to git tags (`git tag`), not to copies of files.
 ## [Unreleased]
 
 ### Fixed
+- Background Items: dumpbtm writes home folders as `/Users/<uid>/…`, so helpers
+  in your own Library (Grammarly, Figma, Zoom, localclean's menu bar) were
+  wrongly shown as "file no longer exists". Paths are now mapped to the real
+  home folder. Truly missing files are labelled "stale" (harmless).
+- New "left behind" state: a helper whose plist is still installed but whose
+  program is gone (e.g. Citrix Plugin Broker after Citrix Workspace was
+  removed). The Login items tab offers "Remove left-behind" for these
+  (stops user agents, moves plists to Trash; /Library ones via the macOS
+  password dialog).
+- An unsigned uninstaller inside a vendor's folder (e.g. Maxon's
+  `uninstall.app`) is a note, not a warning. Saved results are re-graded under
+  the current rules when loaded.
+- Signature check marked every `codesign --strict` failure as "damaged". Failures
+  are now graded: changed after signing (red — e.g. files removed by
+  `languages`/`ubinary`), not signed at all (amber, with its path), and
+  strict-format-only such as Finder metadata, an obsolete resource envelope or
+  Chromium's app_mode_loader (folded "Signature notes", not a problem). Each app
+  has a Recheck button, so a reinstall can be confirmed without a full re-scan.
 - Dashboard "Uninstall leftovers" always reported success: system-owned files
   (e.g. Citrix's helpers in /Library) silently failed to move, and the result
   ignored the error list.

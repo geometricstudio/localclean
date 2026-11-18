@@ -270,8 +270,23 @@ def build_findings(r: UpdatesReport, now: Optional[datetime] = None) -> List[Fin
                          "Turn it back on in Login Items & Extensions, or update by hand"))
 
     for b in r.bad_signatures:
-        f.append(Finding("bad", "Signatures", f"{b['name']}: code signature invalid ({b['error']})",
-                         "Reinstall the app from its developer"))
+        kind = signature_kind(b)
+        if kind == "modified":
+            f.append(Finding("bad", "Signatures",
+                             f"{b['name']}: changed after the developer signed it ({b['error']})",
+                             "Reinstall the app from its developer"))
+        elif kind == "unsigned":
+            f.append(Finding("warn", "Signatures",
+                             f"{b['name']}: not signed by any developer ({b['path']})",
+                             "Keep only if you know where it came from"))
+        elif kind == "vendor_uninstaller":
+            f.append(Finding("info", "Signatures",
+                             f"{b['name']}: the vendor's own uninstaller isn't signed ({b['path']})",
+                             "Common for uninstallers; it only runs when you remove the app"))
+        else:
+            f.append(Finding("info", "Signatures",
+                             f"{b['name']}: fails only the strictest signature rules ({b['error']})",
+                             "Not a sign of tampering; nothing to do"))
 
     for a in r.stale_apps:
         ver = f" {a['version']}" if a.get("version") else ""
@@ -466,24 +481,90 @@ def stale_apps(apps: Iterable[Path], now: Optional[datetime] = None,
     return sorted(out, key=lambda a: -int(a["age_days"]))
 
 
-def verify_signatures(apps: Iterable[Path], timeout: int = 120, workers: int = 4) -> List[Dict[str, str]]:
-    """`codesign --verify --deep --strict` each app; return the failures."""
-    def one(app: Path) -> Optional[Dict[str, str]]:
-        try:
-            r = _run(["codesign", "--verify", "--deep", "--strict", str(app)], timeout=timeout)
-        except subprocess.TimeoutExpired:
-            return None  # very large bundle; not a verdict
-        except Exception as e:
-            return {"name": app.stem, "path": str(app), "error": str(e)}
-        if r.returncode == 0:
-            return None
-        msg = (r.stderr or r.stdout).strip().splitlines()
-        err = msg[-1] if msg else f"exit {r.returncode}"
-        err = err.replace(str(app), "").strip(": ")
-        return {"name": app.stem, "path": str(app), "error": err[:160]}
+# codesign --strict failures that are about format, not tampering.
+_STRICT_ONLY = re.compile(
+    r"resource fork, Finder information|detritus|resource envelope is obsolete"
+    r"|In subcomponent:|unsealed contents present in the root directory",
+    re.I,
+)
 
+
+def classify_signature_error(err: str) -> str:
+    """modified | unsigned | strict_only.
+
+    modified    files inside the app changed after the developer signed it
+                (e.g. language files or Intel code removed, or tampering)
+    unsigned    the app was never signed
+    strict_only fails only Apple's strictest rules (Finder metadata, an older
+                signing format, a helper inside Chromium apps). Not a sign of
+                tampering; Gatekeeper still accepts these apps.
+    """
+    e = err or ""
+    if "not signed at all" in e:
+        return "unsigned"
+    if _STRICT_ONLY.search(e):
+        return "strict_only"
+    return "modified"
+
+
+def signature_kind(b: Dict[str, str]) -> str:
+    """Kind for a stored failure; an unsigned uninstaller inside a vendor's
+    folder (e.g. /Applications/Maxon Cinema 4D 2026/uninstall.app) is a note."""
+    kind = b.get("kind") or classify_signature_error(b.get("error", ""))
+    p = Path(b.get("path", ""))
+    if kind == "unsigned" and "ninstall" in p.name.lower() and p.parent != Path("/Applications"):
+        return "vendor_uninstaller"
+    return kind
+
+
+def verify_app_signature(app: Path, timeout: int = 120) -> Optional[Dict[str, str]]:
+    """None if the app passes `codesign --verify --deep --strict`, else the failure."""
+    try:
+        r = _run(["codesign", "--verify", "--deep", "--strict", str(app)], timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return None  # very large bundle; not a verdict
+    except Exception as e:
+        return {"name": app.stem, "path": str(app), "error": str(e), "kind": "modified"}
+    if r.returncode == 0:
+        return None
+    msg = (r.stderr or r.stdout).strip().splitlines()
+    err = msg[-1] if msg else f"exit {r.returncode}"
+    err = err.replace(str(app), "").strip(": ")
+    return {"name": app.stem, "path": str(app), "error": err[:160],
+            "kind": classify_signature_error(err)}
+
+
+def verify_signatures(apps: Iterable[Path], timeout: int = 120, workers: int = 4) -> List[Dict[str, str]]:
+    """Verify each app; return the failures (each with a `kind`)."""
     with ThreadPoolExecutor(max_workers=workers) as ex:
-        return [r for r in ex.map(one, list(apps)) if r]
+        return [r for r in ex.map(lambda a: verify_app_signature(a, timeout), list(apps)) if r]
+
+
+def report_from_dict(d: dict) -> UpdatesReport:
+    """Rebuild a report from the cached JSON (findings are recomputed)."""
+    fields = {k: v for k, v in d.items() if k in UpdatesReport.__dataclass_fields__}
+    fields["pending"] = [PendingUpdate(**p) for p in d.get("pending", [])]
+    fields["outdated"] = [OutdatedApp(**o) for o in d.get("outdated", [])]
+    return UpdatesReport(**fields)
+
+
+def recheck_signature(path: str) -> Optional[dict]:
+    """Re-verify one app (e.g. after reinstalling it) and update the cache.
+
+    Returns the updated cached report, or None if there is no cache.
+    """
+    cache = load_cache()
+    if cache is None:
+        return None
+    r = report_from_dict(cache)
+    app = Path(path)
+    r.bad_signatures = [b for b in r.bad_signatures if b.get("path") != str(app)]
+    if app.exists():
+        fail = verify_app_signature(app)
+        if fail:
+            r.bad_signatures.append(fail)
+    save_cache(r)
+    return r.to_json()
 
 
 def run_updates_check(online: bool = True, signatures: bool = False) -> UpdatesReport:
@@ -560,10 +641,15 @@ def save_cache(r: UpdatesReport) -> None:
 
 
 def load_cache() -> Optional[dict]:
+    """Last saved check, with findings recomputed under the current rules."""
     try:
-        return json.loads(cache_path().read_text())
+        d = json.loads(cache_path().read_text())
     except (OSError, json.JSONDecodeError):
         return None
+    try:
+        return report_from_dict(d).to_json()
+    except Exception:
+        return d
 
 
 def health_row(cache: Optional[dict], live_auto: Optional[Dict[str, Optional[bool]]] = None,

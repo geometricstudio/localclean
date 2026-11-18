@@ -73,6 +73,23 @@ class UninstallerHelperTests(unittest.TestCase):
         self.assertEqual(found, unin)
 
 
+class VendorFolderInLibraryTests(unittest.TestCase):
+    def test_citrix_uninstaller_under_library_vendor_folder(self):
+        # Real location on macOS 27: /Library/Citrix Workspace/Uninstaller/Uninstall Citrix Workspace.app
+        with tempfile.TemporaryDirectory() as d:
+            apps = Path(d) / "Applications"
+            app = apps / "Citrix Workspace.app"
+            (app / "Contents").mkdir(parents=True)
+            library = Path(d) / "Library"
+            unin = library / "Citrix Workspace" / "Uninstaller" / "Uninstall Citrix Workspace.app"
+            unin.mkdir(parents=True)
+            (library / "Zoom" / "Uninstall Zoom.app").mkdir(parents=True)
+            found = find_vendor_uninstaller(
+                AppInfo(name="Citrix Workspace", path=app, bundle_id="com.citrix.receiver.nomas"),
+                applications=apps, support=library / "Application Support", library=library)
+        self.assertEqual(found, unin)
+
+
 SAMPLE = """
 ========================
  Records for UID 501 : 1

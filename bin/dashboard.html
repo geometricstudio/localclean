@@ -878,6 +878,29 @@ function itemRow(level, title, why, buttons) {
          (why ? '<div class="why">' + why + '</div>' : '') + '</div>' + (buttons || '') + '</div>';
 }
 
+function sigKind(err) {
+  err = err || '';
+  if (/not signed at all/i.test(err)) return 'unsigned';
+  if (/resource fork, Finder information|detritus|resource envelope is obsolete|In subcomponent:|unsealed contents present/i.test(err)) return 'strict_only';
+  return 'modified';
+}
+function sigProblemCount(r) {
+  return (r.bad_signatures || []).filter(function(b) {
+    var k = b.kind || sigKind(b.error);
+    if (k === 'unsigned' && /ninstall/i.test(b.name || '') && !/^\/Applications\/[^/]+\.app$/.test(b.path || '')) k = 'vendor_uninstaller';
+    return k === 'modified' || k === 'unsigned';
+  }).length;
+}
+function recheckSig(path, btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+  callApi('recheck_signature', [path], function(d) {
+    if (d.error) { showToast(d.error, 'error'); if (btn) { btn.disabled = false; btn.textContent = 'Recheck'; } return; }
+    var still = ((d.report || {}).bad_signatures || []).some(function(b) { return b.path === path; });
+    upd.data = d; paintSecurityBadge(); renderUpdates();
+    showToast(still ? 'Still failing — see the reason under the app' : 'Signature OK now', still ? 'error' : 'success');
+  });
+}
+
 function renderUpdates() {
   var html = '<div class="main">';
   html += '<div class="hint">A read-only check of what needs updating. Nothing is installed unless you press a button. ' +
@@ -953,10 +976,23 @@ function renderUpdates() {
       esc(a.superseded_by) + ' is also installed. The old one never gets security fixes — drag it to the Bin if you don\'t need it.',
       '<button class="exec-btn p2" onclick="reveal(\'' + escJs(a.path) + '\')">Show in Finder</button>'));
   });
+  var sigNotes = [];
   (r.bad_signatures || []).forEach(function(b) {
-    rows.push(itemRow('bad', esc(b.name) + ' is damaged or modified',
-      'Its code signature check failed (' + esc(b.error) + '). Reinstall it from the developer.',
-      '<button class="exec-btn p1" onclick="reveal(\'' + escJs(b.path) + '\')">Show in Finder</button>'));
+    var kind = b.kind || sigKind(b.error);
+    if (kind === 'unsigned' && /ninstall/i.test(b.name || '') && !/^\/Applications\/[^/]+\.app$/.test(b.path || '')) kind = 'vendor_uninstaller';
+    var btns = '<button class="exec-btn" onclick="recheckSig(\'' + escJs(b.path) + '\', this)">Recheck</button> ' +
+               '<button class="exec-btn" onclick="reveal(\'' + escJs(b.path) + '\')">Show in Finder</button>';
+    if (kind === 'modified') {
+      rows.push(itemRow('bad', esc(b.name) + ' was changed after the developer signed it',
+        'Files inside the app are missing or different (' + esc(b.error) + '). Common causes: language files or Intel code removed ' +
+        '(localclean <i>languages</i> / <i>ubinary</i>), or tampering. Download it fresh from the developer, replace it, then press Recheck.', btns));
+    } else if (kind === 'unsigned') {
+      rows.push(itemRow('warn', esc(b.name) + ' isn\'t signed by any developer',
+        esc(b.path) + ' — keep it only if you know where it came from.', btns));
+    } else {
+      sigNotes.push('<div class="item"><div class="what"><b>' + esc(b.name) + '</b><div class="why">' + esc(b.error) +
+                    '</div></div>' + btns + '</div>');
+    }
   });
 
   html += '<div class="section"><div class="section-header"><span class="section-title ' + (rows.length ? 'p2' : 'p3') + '">' +
@@ -986,11 +1022,15 @@ function renderUpdates() {
     });
     html += '</details>';
   }
+  if (sigNotes.length) {
+    html += '<details class="more"><summary>Signature notes (' + sigNotes.length + ') — not problems: strict-format issues and vendors\' own uninstallers</summary>' +
+            sigNotes.join('') + '</details>';
+  }
   var notes = [];
   if (r.brew_note) notes.push('Homebrew: ' + esc(r.brew_note));
   if (r.mas_note) notes.push('App Store: ' + esc(r.mas_note));
   html += '<div class="item"><div class="what"><b>App signature check</b><div class="why">' +
-          (r.signatures_checked ? ((r.bad_signatures || []).length ? (r.bad_signatures.length + ' damaged app(s) found — see above.') : 'All apps passed when last checked.')
+          (r.signatures_checked ? (sigProblemCount(r) ? (sigProblemCount(r) + ' app(s) need a look — see above.') : 'No damaged apps found when last checked.')
                                 : 'Finds apps that are damaged or were modified after install. Takes a few minutes.') +
           '</div></div><button class="exec-btn" onclick="checkUpdates(true)">' + (r.signatures_checked ? 'Check again' : 'Check signatures') + '</button></div>';
   if (notes.length) html += '<div class="hint">' + notes.join(' · ') + '</div>';
@@ -1023,27 +1063,53 @@ function backgroundItemsHtml() {
   html += '<div class="explain"><b>' + d.running + ' running</b>, <b>' + d.switched_off + ' switched off</b>. ' +
           'Several entries with the same name are usually one app with several helpers, not duplicates. ' +
           'Switching an item off stops it but doesn\'t remove it — it stays listed until the app is uninstalled ' +
-          '(use the <b>Apps</b> tab, or the app\'s own uninstaller).</div>';
+          '(use the <b>Apps</b> tab, or the app\'s own uninstaller). <b>Stale</b> entries point at files that are already gone; ' +
+          'macOS keeps listing them for a while. They do nothing and need no action.</div>';
   html += '<div class="toolbar" style="margin-top:8px"><button class="exec-btn" onclick="openSettings(\'login_items\')">Open Login Items settings</button>' +
           '<button class="exec-btn" onclick="btm.loaded=false;renderAgents()">Refresh</button></div>';
-  (d.groups || []).forEach(function(g) {
-    var level = g.updater_off ? 'warn' : g.missing ? 'warn' : (g.on ? 'ok' : 'info');
+  (d.groups || []).forEach(function(g, gi) {
+    var level = (g.dead || g.updater_off) ? 'warn' : (g.on ? 'ok' : 'info');
     var pills = '';
     if (g.on) pills += '<span class="pill on">' + g.on + ' running</span>';
     if (g.off) pills += '<span class="pill off">' + g.off + ' switched off</span>';
     if (g.updater_off) pills += '<span class="pill warn">updater off</span>';
-    if (g.missing) pills += '<span class="pill warn">' + g.missing + ' leftover</span>';
-    html += '<details class="more group-card"><summary><span class="dot ' + level + '"></span><b style="color:var(--text)">' + esc(g.app) + '</b>' +
+    if (g.dead) pills += '<span class="pill warn">' + g.dead + ' left behind</span>';
+    if (g.missing) pills += '<span class="pill off">' + g.missing + ' stale</span>';
+    html += '<details class="more group-card"' + (g.dead ? ' open' : '') + '><summary><span class="dot ' + level + '"></span><b style="color:var(--text)">' + esc(g.app) + '</b>' +
             '<span class="muted">' + g.helpers.length + ' helper' + (g.helpers.length > 1 ? 's' : '') + '</span>' + pills + '</summary><div class="helpers">';
+    if (g.dead) html += '<div style="color:var(--yellow);margin-bottom:6px">' + g.dead + ' helper(s) start a program that no longer exists — left behind by a removed app. Safe to remove. ' +
+                        '<button class="exec-btn p2" style="margin-left:6px" onclick="removeDead(' + gi + ')">Remove left-behind</button></div>';
     if (g.updater_off) html += '<div style="color:var(--yellow)">The updater is switched off, so this app won\'t get security fixes.</div>';
     g.helpers.forEach(function(h) {
+      var tag = h.dead ? ' · <span style="color:var(--yellow)">program is gone — left behind</span>'
+              : h.missing ? ' · stale entry (already removed; harmless)' : '';
       html += '<div>' + (h.state === 'on' ? '&#9679; ' : '&#9675; ') + esc(h.name) + ' <span class="muted">· ' + esc(h.file) +
-              (h.updater ? ' · updater' : '') + (h.system ? ' · system-wide' : '') +
-              (h.missing ? ' · <span style="color:var(--yellow)">file no longer exists</span>' : '') + '</span></div>';
+              (h.updater ? ' · updater' : '') + (h.system ? ' · system-wide' : '') + tag + '</span></div>';
     });
     html += '</div></details>';
   });
   return html + '</div>';
+}
+
+function removeDead(gi) {
+  var g = ((btm.data || {}).groups || [])[gi];
+  if (!g) return;
+  var names = g.helpers.filter(function(h) { return h.dead; }).map(function(h) { return '<li>' + esc(h.file) + '</li>'; }).join('');
+  openModal('Remove ' + g.dead + ' left-behind helper(s) from ' + g.app + '?',
+    'These start programs that no longer exist. They go to the Trash. Ones in /Library need your Mac password.<ul class="result-list">' + names + '</ul>',
+    'Remove', function() {
+      showToast('Removing…', 'info');
+      callApi('remove_dead_helpers', [g.app], function(r) {
+        if (!r.success) { showInfo('Could not remove', esc(r.error || 'Unknown error')); return; }
+        var body = '<b>' + r.moved + ' of ' + r.total + '</b> removed.';
+        if (r.still_present && r.still_present.length) body += '<div style="margin-top:8px">Still there:</div><ul class="result-list">' +
+          r.still_present.map(function(p){ return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>';
+        if (r.errors && r.errors.length) body += '<div class="muted">' + r.errors.map(esc).join('<br>') + '</div>';
+        body += '<div class="muted" style="margin-top:8px">System Settings may keep showing the name until you restart.</div>';
+        showInfo(g.app, body);
+        btm.loaded = false; renderAgents();
+      });
+    });
 }
 
 // ── Uninstall: show what will happen, then exactly what did ─────────────

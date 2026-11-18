@@ -172,6 +172,44 @@ class BtmParsingTests(unittest.TestCase):
         self.assertFalse(items[0].active)
 
 
+class RealPathTests(unittest.TestCase):
+    def test_uid_home_is_mapped(self):
+        import os, pwd
+        from localclean.maintenance.btm import real_path
+        uid = os.getuid()
+        home = pwd.getpwuid(uid).pw_dir
+        self.assertEqual(real_path(f"/Users/{uid}/Library/LaunchAgents/x.plist"),
+                         f"{home}/Library/LaunchAgents/x.plist")
+        self.assertEqual(real_path("/Library/LaunchAgents/x.plist"), "/Library/LaunchAgents/x.plist")
+        self.assertEqual(real_path("/Users/999999/x"), "/Users/999999/x")  # unknown uid untouched
+
+    def _report(self, url, exe):
+        import os
+        text = ("\n #1:\n Name: H\n Type: legacy agent (0x8)\n"
+                " Disposition: [enabled, allowed, notified] (0xb)\n"
+                f" Identifier: 8.h\n URL: {url}\n Executable Path: {exe}\n")
+        return BtmReport(items=parse_dumpbtm(text), current_uid=str(os.getuid()))
+
+    def test_home_plist_is_not_reported_missing(self):
+        import os, pwd
+        uid = os.getuid()
+        real = pwd.getpwuid(uid).pw_dir + "/Library/LaunchAgents/com.grammarly.Shepherd.plist"
+        r = self._report(f"/Users/{uid}/Library/LaunchAgents/com.grammarly.Shepherd.plist", "/bin/zsh")
+        self.assertEqual(r.orphans(exists=lambda p: p in (real, "/bin/zsh")), [])
+
+    def test_dead_helper_when_program_gone(self):
+        r = self._report("/Library/LaunchAgents/com.citrix.PluginBroker.plist",
+                         "/Applications/Citrix Workspace.app/Contents/MacOS/Citrix Plugin Broker")
+        exists = lambda p: p == "/Library/LaunchAgents/com.citrix.PluginBroker.plist"
+        self.assertEqual([i.name for i in r.dead_helpers(exists=exists)], ["H"])
+        self.assertEqual(r.orphans(exists=exists), [])
+
+    def test_not_dead_when_program_exists(self):
+        r = self._report("/Library/LaunchAgents/com.citrix.devicetrust.plist",
+                         "/Library/Application Support/deviceTRUST/Bin/deviceTRUST Location")
+        self.assertEqual(r.dead_helpers(exists=lambda p: True), [])
+
+
 class RecommendAgentTests(unittest.TestCase):
     def test_updaters_are_kept(self):
         for label in (

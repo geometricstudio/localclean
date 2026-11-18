@@ -434,12 +434,14 @@ def find_vendor_uninstaller(
     app_info: AppInfo,
     applications: Path = Path("/Applications"),
     support: Path = Path("/Library/Application Support"),
+    library: Path = Path("/Library"),
 ) -> Optional[Path]:
     """The app's own uninstaller, if it ships one (Citrix, Adobe, Maxon, …).
 
     Vendor uninstallers also remove system helpers properly, so they beat
     trashing files by hand. Looks next to the app, in /Applications, inside
-    the bundle, and in /Library/Application Support (two levels).
+    the bundle, in /Library/Application Support (two levels), and in vendor
+    folders directly under /Library (two levels).
     """
     keys = _words(app_info.name or "") | _words(app_info.bundle_id or "")
     if not keys:
@@ -458,6 +460,21 @@ def find_vendor_uninstaller(
         try:
             candidates += list(support.glob("*/*ninstall*.app"))
             candidates += list(support.glob("*/*/*ninstall*.app"))
+        except OSError:
+            pass
+    # Vendor folders directly in /Library, e.g.
+    # /Library/Citrix Workspace/Uninstaller/Uninstall Citrix Workspace.app
+    if library.exists():
+        skip = {"Apple", "Application Support", "Caches", "Logs", "Preferences", "Frameworks",
+                "Developer", "Containers", "Group Containers", "Updates", "Receipts"}
+        try:
+            for vendor in library.iterdir():
+                if vendor.name in skip or not vendor.is_dir() or vendor.name.startswith("."):
+                    continue
+                if not (keys & _words(vendor.name)):
+                    continue
+                candidates += list(vendor.glob("*ninstall*.app"))
+                candidates += list(vendor.glob("*/*ninstall*.app"))
         except OSError:
             pass
     for c in candidates:

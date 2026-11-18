@@ -19,6 +19,7 @@ Disposition flags, e.g. "[enabled, disallowed, notified]":
 from __future__ import annotations
 
 import os
+import pwd
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -125,10 +126,25 @@ class BtmReport:
         return out
 
     def orphans(self, exists: Callable[[str], bool] = os.path.exists) -> List[BtmItem]:
-        """Items whose plist or app (absolute path) no longer exists."""
+        """Stale entries: the plist or app is already gone, but macOS still lists it.
+
+        Nothing to delete; harmless. macOS drops them when its Background
+        Items database is reset.
+        """
         out = []
         for i in self.relevant:
-            if i.url.startswith("/") and not exists(i.url):
+            if i.url.startswith("/") and not exists(real_path(i.url)):
+                out.append(i)
+        return out
+
+    def dead_helpers(self, exists: Callable[[str], bool] = os.path.exists) -> List[BtmItem]:
+        """Helpers left behind by a removed app: the plist is still there, but
+        the program it starts no longer exists. Safe to remove."""
+        out = []
+        for i in self.relevant:
+            url, exe = real_path(i.url), real_path(i.executable)
+            if (url.endswith(".plist") and exists(url)
+                    and exe.startswith("/") and not exists(exe)):
                 out.append(i)
         return out
 
@@ -151,6 +167,21 @@ class BtmReport:
             if any(p in blob for p in patterns):
                 out.append(i)
         return out
+
+
+_UID_HOME = re.compile(r"^/Users/(\d+)(/|$)")
+
+
+def real_path(path: str) -> str:
+    """dumpbtm writes home folders as /Users/<uid>/…; map that to the real home."""
+    m = _UID_HOME.match(path or "")
+    if not m:
+        return path
+    try:
+        home = pwd.getpwuid(int(m.group(1))).pw_dir
+    except (KeyError, ValueError):
+        return path
+    return home + path[m.end(1):]
 
 
 def _field(chunk: str, key: str) -> str:

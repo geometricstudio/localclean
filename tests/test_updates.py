@@ -165,6 +165,61 @@ class StaleAppsTests(unittest.TestCase):
         self.assertIn("won't get updates", f[0].text)
 
 
+class SignatureTests(unittest.TestCase):
+    # The exact messages from a real macOS 27 run.
+    REAL = {
+        "Authenticator": ("resource envelope is obsolete (custom omit rules)", "strict_only"),
+        "Bionic": ("a sealed resource is missing or invalid", "modified"),
+        "Brave Browser": ("In subcomponent: /Contents/Frameworks/Brave Browser Framework.framework/"
+                          "Versions/Current/Helpers/app_mode_loader", "strict_only"),
+        "uninstall": ("code object is not signed at all", "unsigned"),
+        "zoom.us": ("resource fork, Finder information, or similar detritus not allowed", "strict_only"),
+    }
+
+    def test_classify_real_messages(self):
+        for name, (err, kind) in self.REAL.items():
+            with self.subTest(name=name):
+                self.assertEqual(u.classify_signature_error(err), kind)
+
+    def test_only_modified_apps_are_red(self):
+        bad = [{"name": n, "path": f"/Applications/{n}.app", "error": e} for n, (e, _) in self.REAL.items()]
+        f = [x for x in u.UpdatesReport(bad_signatures=bad).findings(now=NOW) if x.area == "Signatures"]
+        sev = {x.text.split(":")[0]: x.severity for x in f}
+        self.assertEqual(sev, {"Authenticator": "info", "Bionic": "bad", "Brave Browser": "info",
+                               "uninstall": "warn", "zoom.us": "info"})
+
+    def test_vendor_uninstaller_in_folder_is_a_note(self):
+        b = {"name": "uninstall", "path": "/Applications/Maxon Cinema 4D 2026/uninstall.app",
+             "error": "code object is not signed at all"}
+        self.assertEqual(u.signature_kind(b), "vendor_uninstaller")
+        f = [x for x in u.UpdatesReport(bad_signatures=[b]).findings(now=NOW) if x.area == "Signatures"]
+        self.assertEqual(f[0].severity, "info")
+        top = {"name": "Uninstall Foo", "path": "/Applications/Uninstall Foo.app",
+               "error": "code object is not signed at all"}
+        self.assertEqual(u.signature_kind(top), "unsigned")
+
+    def test_recheck_clears_fixed_app(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            app = Path(d) / "Bionic.app"
+            app.mkdir()
+            cache = Path(d) / "updates-last.json"
+            r = u.UpdatesReport(checked_at=NOW.isoformat(), online_checked=True, signatures_checked=True,
+                                bad_signatures=[{"name": "Bionic", "path": str(app),
+                                                 "error": "a sealed resource is missing or invalid"}],
+                                pending=[u.PendingUpdate("macOS 27.3")],
+                                outdated=[u.OutdatedApp("zoom", "1", "2", "brew-cask")])
+            with patch.object(u, "cache_path", return_value=cache):
+                u.save_cache(r)
+                with patch.object(u, "verify_app_signature", return_value=None):
+                    out = u.recheck_signature(str(app))
+        self.assertEqual(out["bad_signatures"], [])
+        self.assertEqual(out["pending"][0]["label"], "macOS 27.3")
+        self.assertFalse(any(f["area"] == "Signatures" for f in out["findings"]))
+
+
 class HealthRowTests(unittest.TestCase):
     def test_not_checked_yet(self):
         self.assertEqual(u.health_row(None, {}, now=NOW)[0], "unknown")

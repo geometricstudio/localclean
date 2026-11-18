@@ -318,6 +318,19 @@ class DashboardApi:
             _log(f"updates_check error: {e}")
             return json.dumps({"cached": False, "error": str(e), "status": "unknown", "summary": ""})
 
+    def recheck_signature(self, path: str) -> str:
+        """Re-verify one app's signature (after a reinstall) and refresh the cache."""
+        p = Path(str(path))
+        if not str(p).startswith(("/Applications/", str(Path.home()))) or p.suffix != ".app":
+            return json.dumps({"cached": False, "error": "Not an app in Applications"})
+        try:
+            from localclean.maintenance.updates import recheck_signature
+            if recheck_signature(str(p)) is None:
+                return json.dumps({"cached": False, "error": "Run a check first"})
+            return self.updates_status()
+        except Exception as e:
+            return json.dumps({"cached": False, "error": str(e)})
+
     def brew_upgrade(self, name: str, kind: str = "cask") -> str:
         """Upgrade one Homebrew cask/formula from a button."""
         import re as _re
@@ -346,6 +359,62 @@ class DashboardApi:
 
     # ── Background Items (System Settings → Login Items) ───────────────────
 
+    _HELPER_DIRS = ("/Library/LaunchAgents/", "/Library/LaunchDaemons/",
+                    str(Path.home() / "Library" / "LaunchAgents") + "/")
+
+    def remove_dead_helpers(self, app_group: str) -> str:
+        """Remove helpers whose program is gone (left behind by a deleted app).
+
+        Only launchd plists in the LaunchAgents/LaunchDaemons folders, and only
+        ones whose program no longer exists. User ones are stopped and moved to
+        Trash; system ones go through one macOS password dialog.
+        """
+        _log(f"remove_dead_helpers({app_group})")
+        try:
+            from localclean.maintenance.btm import read_btm, real_path
+            rep = read_btm()
+            if rep.error:
+                return json.dumps({"success": False, "error": rep.error})
+            paths = []
+            for h in rep.dead_helpers():
+                if rep.group_name(h) != str(app_group):
+                    continue
+                p = Path(real_path(h.url))
+                if p.suffix == ".plist" and str(p).startswith(self._HELPER_DIRS) and p.exists():
+                    paths.append((p, h.name))
+            if not paths:
+                return json.dumps({"success": False, "error": "Nothing left behind to remove"})
+            from localclean.uninstaller import needs_admin
+            from localclean.maintenance.agents import bootout_user_agent
+            from localclean.core.executor import TrashItem, execute_trash_plan
+            user = [p for p, _ in paths if not needs_admin(p)]
+            admin = [p for p, _ in paths if needs_admin(p)]
+            errors = []
+            if user:
+                for p in user:
+                    try:
+                        import plistlib
+                        label = plistlib.loads(p.read_bytes()).get("Label") or p.stem
+                    except Exception:
+                        label = p.stem
+                    bootout_user_agent(label)
+                res = execute_trash_plan(
+                    [TrashItem(path=p, size_bytes=p.stat().st_size, category="dead_helper",
+                               reason="Program no longer exists") for p in user],
+                    dry_run=False, task_name="dead_helpers", force=True)
+                errors += res.errors or []
+            if admin:
+                from localclean.protect import _admin_trash
+                ok, msg = _admin_trash(admin)
+                if not ok:
+                    errors.append(msg)
+            still = [str(p) for p, _ in paths if p.exists()]
+            return json.dumps({"success": True, "moved": len(paths) - len(still),
+                               "total": len(paths), "still_present": still, "errors": errors})
+        except Exception as e:
+            _log(f"remove_dead_helpers error: {e}")
+            return json.dumps({"success": False, "error": str(e)})
+
     def background_items(self) -> str:
         try:
             from localclean.maintenance.btm import read_btm, updater_label
@@ -353,6 +422,7 @@ class DashboardApi:
             if rep.error:
                 return json.dumps({"success": False, "error": rep.error})
             orphans = {id(i) for i in rep.orphans()}
+            dead = {id(i) for i in rep.dead_helpers()}
             groups = []
             for app_name, helpers in rep.groups().items():
                 rows = []
@@ -364,6 +434,7 @@ class DashboardApi:
                         "state": "off" if h.blocked else "on",
                         "updater": h.is_updater,
                         "missing": id(h) in orphans,
+                        "dead": id(h) in dead,
                         "system": h.uid in ("-2", "0"),
                         "last_use": h.last_use,
                     })
@@ -374,8 +445,9 @@ class DashboardApi:
                     "off": sum(1 for r in rows if r["state"] == "off"),
                     "updater_off": any(r["updater"] and r["state"] == "off" for r in rows),
                     "missing": sum(1 for r in rows if r["missing"]),
+                    "dead": sum(1 for r in rows if r["dead"]),
                 })
-            groups.sort(key=lambda g: (not g["updater_off"], not g["missing"], -len(g["helpers"]), g["app"].lower()))
+            groups.sort(key=lambda g: (not g["dead"], not g["updater_off"], -len(g["helpers"]), g["app"].lower()))
             return json.dumps({
                 "success": True,
                 "running": len(rep.enabled),
