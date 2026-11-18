@@ -41,7 +41,7 @@ DASHBOARD_TABS = ("overview", "updates", "agents", "apps", "files", "privacy", "
 @dataclass
 class Issue:
     area: str
-    status: str   # warn | bad
+    status: str   # warn | bad | info
     text: str     # what the menu shows
     detail: str   # longer text for the dialog
     action: str   # see AREA_ACTIONS
@@ -70,6 +70,19 @@ def issues_from_status(status: dict) -> List[Issue]:
             action=AREA_ACTIONS.get(area, ""),
         ))
     out.sort(key=lambda i: 0 if i.status == "bad" else 1)
+    return out
+
+
+def notes_from_status(status: dict) -> List[Issue]:
+    """Info rows (e.g. "Live Captions on") — shown in the menu, never change the dot."""
+    out: List[Issue] = []
+    for row in status.get("rows", []):
+        if row.get("status") != "info":
+            continue
+        area, details = row.get("area", "?"), row.get("details", "")
+        out.append(Issue(area=area, status="info",
+                         text=_short(f"{area} {details}" if details else area),
+                         detail=row.get("action", "") or details, action=AREA_ACTIONS.get(area, "")))
     return out
 
 

@@ -45,6 +45,7 @@ from localclean.menubar_status import (
     human,
     indicator,
     issues_from_status,
+    notes_from_status,
 )
 
 import rumps
@@ -149,6 +150,12 @@ class LocalCleanMenubar(rumps.App):
                 mark = "🔴" if issue.status == "bad" else "🟡"
                 items.append(rumps.MenuItem(f"   {mark} {issue.text}",
                                             callback=self._issue_callback(issue)))
+            items.append(None)
+
+        notes = notes_from_status(status)
+        if notes:
+            for note in notes:
+                items.append(rumps.MenuItem(f"   ℹ️ {note.text}", callback=self._issue_callback(note)))
             items.append(None)
 
         if caches:

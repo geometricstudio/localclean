@@ -43,7 +43,7 @@ class HealthReport:
 
 
 def _badge(status: str) -> str:
-    return {"ok": "✅", "warn": "⚠️", "bad": "❌", "unknown": "⚠️"}.get(status, "⚠️")
+    return {"ok": "✅", "warn": "⚠️", "bad": "❌", "info": "ℹ️", "unknown": "⚠️"}.get(status, "⚠️")
 
 
 def compute_health() -> HealthReport:
@@ -67,7 +67,8 @@ def compute_health() -> HealthReport:
     else:
         rows.append(ChecklistRow("Uptime", "ok", f"{days} days", "Good"))
 
-    blockers = sleep_blockers()
+    all_blockers = sleep_blockers()
+    blockers = [b for b in all_blockers if not b.expected]
     if blockers:
         def _age(b):
             h, m = divmod(b.age_s // 60, 60)
@@ -85,6 +86,15 @@ def compute_health() -> HealthReport:
             rows.append(ChecklistRow("Sleep Prevention", "warn", names, advice))
     else:
         rows.append(ChecklistRow("Sleep Prevention", "ok", "Normal"))
+    # Things you turned on yourself: a note (no score change) so you remember to switch them off.
+    for b in (b for b in all_blockers if b.expected):
+        name = b.label[:-3] if b.label.endswith(" on") else b.label
+        rows.append(ChecklistRow(
+            name, "info", "on — Mac won't sleep while it runs",
+            f"{name} keeps the microphone open and the Mac awake. That's fine while you need it.\n\n"
+            "To switch it off: press Option-Command-F5 and untick it, or use "
+            "System Settings → Accessibility.",
+        ))
 
     if storage.total_bytes:
         if storage.free_pct < 15:

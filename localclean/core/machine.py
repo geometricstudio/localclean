@@ -423,6 +423,12 @@ class SleepBlocker:
     owner: str        # process that holds it
     age_s: int        # how long it has been held
     pid: int = 0      # process it was created for (0 = the owner itself)
+    expected: bool = False  # something you turned on on purpose (e.g. Live Captions)
+
+
+# Apps that hold the Mac awake because you asked them to. They are reported
+# as a note, not counted as a sleep problem.
+EXPECTED_AWAKE_APPS = {"Live Captions"}
 
 
 def parse_assertions(text: str, name_for_pid=None, min_age_s: int = 60) -> List[SleepBlocker]:
@@ -461,7 +467,10 @@ def parse_assertions(text: str, name_for_pid=None, min_age_s: int = 60) -> List[
         for_pid = int(cm.group(1)) if cm else 0
         for_name = (name_for_pid(for_pid) if (for_pid and name_for_pid) else "") or ""
 
-        if kind == "ExternalMedia":
+        expected = for_name in EXPECTED_AWAKE_APPS
+        if expected:
+            label = f"{for_name} on"
+        elif kind == "ExternalMedia":
             label = "External drive mounted"
         elif owner == "coreaudiod" and "audio-in" in extra_text:
             label = f"Microphone in use{f' by {for_name}' if for_name else ''}"
@@ -478,7 +487,8 @@ def parse_assertions(text: str, name_for_pid=None, min_age_s: int = 60) -> List[
         if label in seen:
             continue
         seen.add(label)
-        out.append(SleepBlocker(label=label, kind=kind, owner=owner, age_s=age, pid=for_pid))
+        out.append(SleepBlocker(label=label, kind=kind, owner=owner, age_s=age, pid=for_pid,
+                                expected=expected))
     return out
 
 

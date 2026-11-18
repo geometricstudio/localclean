@@ -11,6 +11,7 @@ from localclean.menubar_status import (
     human,
     indicator,
     issues_from_status,
+    notes_from_status,
 )
 
 
@@ -65,6 +66,16 @@ class IssuesTests(unittest.TestCase):
         for cmd in issue_terminal_actions().values():
             self.assertNotIn("--execute", cmd)
             self.assertNotIn("--relieve", cmd)
+
+
+class NotesTests(unittest.TestCase):
+    def test_info_row_is_a_note_not_an_issue(self):
+        st = _status(("Live Captions", "info", "on — Mac won't sleep while it runs", "Option-Command-F5"))
+        self.assertEqual(issues_from_status(st), [])
+        (note,) = notes_from_status(st)
+        self.assertTrue(note.text.startswith("Live Captions on"))
+        self.assertIn("Option-Command-F5", note.detail)
+        self.assertEqual(indicator(issues_from_status(st), {}), "")
 
 
 class CachesAndIndicatorTests(unittest.TestCase):

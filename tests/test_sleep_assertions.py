@@ -57,6 +57,13 @@ class ParseAssertionsTests(unittest.TestCase):
     def test_external_media_counted_once(self):
         self.assertEqual(sum(b.kind == "ExternalMedia" for b in parse_assertions(SAMPLE)), 1)
 
+    def test_live_captions_is_expected_not_a_problem(self):
+        got = parse_assertions(SAMPLE, name_for_pid=lambda pid: {739: "Live Captions"}.get(pid, ""))
+        lc = [b for b in got if b.label == "Live Captions on"]
+        self.assertEqual(len(lc), 1)
+        self.assertTrue(lc[0].expected)
+        self.assertFalse(any(b.expected for b in got if b is not lc[0]))
+
     def test_microphone_without_name_lookup(self):
         self.assertIn("Microphone in use", [b.label for b in parse_assertions(SAMPLE)])
 
