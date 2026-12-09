@@ -770,6 +770,7 @@ def undo(
     - Dry-run by default — shows what would be restored
     - Only restores items that are still in Trash
     - Never overwrites existing files at the destination
+    - Skips items it can't identify for certain (never guesses)
     - The report itself is never deleted
 
     [dim]Examples:[/]
@@ -852,9 +853,10 @@ def undo(
     found   = [c for c in candidates if c.status == "found"]
     missing = [c for c in candidates if c.status == "missing"]
     exists  = [c for c in candidates if c.status == "exists"]
+    unsure  = [c for c in candidates if c.status == "ambiguous"]
 
     table = Table(title=f"Restore Plan — {len(found)} restorable", show_lines=True, expand=True)
-    table.add_column("Status", width=8, justify="center")
+    table.add_column("Status", width=11, justify="center")
     table.add_column("Original Path", style="cyan", overflow="fold")
     table.add_column("Size", justify="right", style="green")
 
@@ -862,6 +864,8 @@ def undo(
         table.add_row("[green]✓ Found[/]", str(c.original_path), c.size_human)
     for c in exists:
         table.add_row("[yellow]⚠ Exists[/]", str(c.original_path), c.size_human)
+    for c in unsure:
+        table.add_row("[yellow]? Ambiguous[/]", str(c.original_path), c.size_human)
     for c in missing:
         table.add_row("[red]✗ Gone[/]",   str(c.original_path), c.size_human)
 
@@ -871,9 +875,17 @@ def undo(
         rprint(f"[dim]{len(missing)} item(s) already permanently deleted (Trash emptied).[/]")
     if exists:
         rprint(f"[dim]{len(exists)} item(s) skipped — file already exists at destination.[/]")
+    if unsure:
+        rprint(
+            f"[dim]{len(unsure)} item(s) skipped — several Trash items share this name, so it's "
+            "unclear which is which. Move these back by hand from the Trash if you need them.[/]"
+        )
 
     if not found:
-        rprint("[yellow]Nothing to restore — items are no longer in Trash.[/]")
+        if unsure:
+            rprint("[yellow]Nothing can be restored automatically — see the skipped items above.[/]")
+        else:
+            rprint("[yellow]Nothing to restore — items are no longer in Trash.[/]")
         return
 
     if not execute:

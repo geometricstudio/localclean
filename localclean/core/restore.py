@@ -5,6 +5,8 @@ Kept free of Rich and Typer so the safety rules can be tested directly:
 - Only items still in the Trash are restored.
 - Nothing is ever restored over a file or folder that already exists,
   checked when the plan is made AND again just before each move.
+- Two items never claim the same Trash item; when it's unclear which
+  Trash item is which, the item is skipped ("ambiguous"), never guessed.
 - Reports are read, never changed or deleted.
 """
 
@@ -13,6 +15,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -26,18 +29,15 @@ class RestoreCandidate:
     original_path: Path
     trash_path: Optional[Path]
     size_human: str
-    status: str  # 'found' | 'missing' | 'exists'
+    status: str  # 'found' | 'missing' | 'exists' | 'ambiguous'
 
 
 # ── Reports ────────────────────────────────────────────────────────────────────
 
 def list_reports(report_dir: Path = REPORT_DIR, limit: int = 20) -> List[Tuple[int, Path, dict]]:
-    """Executed reports among the newest `limit` files, as (number, path, data).
-
-    Numbers count every file looked at, so they match the order on disk.
-    """
+    """Executed reports among the newest `limit` files, numbered 1, 2, 3… as (number, path, data)."""
     rows = []
-    for i, p in enumerate(sorted(report_dir.glob("*.json"), reverse=True)[:limit], 1):
+    for p in sorted(report_dir.glob("*.json"), reverse=True)[:limit]:
         try:
             data = json.loads(p.read_text())
             if not data.get("executed", False):
@@ -45,7 +45,7 @@ def list_reports(report_dir: Path = REPORT_DIR, limit: int = 20) -> List[Tuple[i
             data["summary"]["items_moved"], data["summary"]["total_size_human"]
         except Exception:
             continue
-        rows.append((i, p, data))
+        rows.append((len(rows) + 1, p, data))
     return rows
 
 
@@ -77,34 +77,78 @@ def load_report(path: Path) -> dict:
 
 # ── Planning ───────────────────────────────────────────────────────────────────
 
-def find_in_trash(original: Path, trash: Path = TRASH_DIR) -> Optional[Path]:
-    """Where `original` sits in the Trash: same name, or a numbered copy like `name (2).ext`."""
-    exact = trash / original.name
-    if exact.exists():
-        return exact
+def trash_matches(original: Path, trash: Path = TRASH_DIR) -> List[Path]:
+    """Everything in the Trash that could be `original`: same name, or a numbered copy like `name (2).ext`."""
     if not trash.exists():
-        return None
+        return []
     stem, suffix = original.stem, original.suffix
     pattern = rf"{re.escape(stem)}(\s\(\d+\))?$"
-    matches = [
+    return sorted(
         p for p in trash.iterdir()
         if p.stem.startswith(stem) and p.suffix == suffix and re.match(pattern, p.stem)
-    ]
-    return matches[0] if matches else None
+    )
+
+
+def _recorded(item: dict, trash: Path) -> Optional[Path]:
+    """The Trash location saved at cleanup time, trusted only if it is directly in the Trash."""
+    raw = item.get("trash_path")
+    if not raw:
+        return None
+    p = Path(raw)
+    return p if p.parent == trash else None
 
 
 def plan_restore(items: List[dict], trash: Path = TRASH_DIR) -> List[RestoreCandidate]:
-    """Decide, for each report item, whether it can be restored. Changes nothing."""
+    """Decide, for each report item, whether it can be restored. Changes nothing.
+
+    Statuses:
+      found      — exactly one Trash item is certainly this one
+      exists     — something is already at the original location (never overwritten)
+      missing    — no longer in the Trash
+      ambiguous  — can't tell which Trash item is which, so it is skipped, not guessed
+
+    Newer reports record where each item landed in the Trash, which settles
+    it. Older reports only have names, so an item is restored only when its
+    name points at one Trash item that nothing else in the report could own.
+    """
+    # Locations recorded for other items are never up for grabs by name.
+    claimed = {p for p in (_recorded(i, trash) for i in items) if p}
+    # Names shared by several items without a recorded location can't be told apart.
+    unrecorded_names = Counter(
+        Path(i["path"]).name for i in items if not _recorded(i, trash)
+    )
+
     candidates = []
     for item in items:
         original = Path(item["path"])
         size_human = item.get("size_human", "?")
+
+        def add(status, trash_path=None):
+            candidates.append(RestoreCandidate(original, trash_path, size_human, status))
+
         if original.exists():
-            candidates.append(RestoreCandidate(original, None, size_human, "exists"))
+            add("exists")
             continue
-        found = find_in_trash(original, trash)
-        status = "found" if found else "missing"
-        candidates.append(RestoreCandidate(original, found, size_human, status))
+
+        recorded = _recorded(item, trash)
+        if recorded:
+            if recorded.exists():
+                add("found", recorded)
+            else:
+                add("missing")
+            continue
+
+        if unrecorded_names[original.name] > 1:
+            add("ambiguous")
+            continue
+        matches = [m for m in trash_matches(original, trash) if m not in claimed]
+        if len(matches) == 1:
+            claimed.add(matches[0])
+            add("found", matches[0])
+        elif matches:
+            add("ambiguous")
+        else:
+            add("missing")
     return candidates
 
 

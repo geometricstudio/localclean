@@ -15,6 +15,7 @@ Design goals:
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from dataclasses import dataclass, asdict
 from datetime import datetime
@@ -40,6 +41,7 @@ class TrashItem:
     category: str
     reason: str = ""
     original_location: str = ""  # human friendly
+    trash_path: Optional[Path] = None  # where it landed in the Trash, if known
 
 
 @dataclass
@@ -62,6 +64,32 @@ def human_size(num_bytes: int) -> str:
             return f"{num_bytes:.1f} {unit}"
         num_bytes /= 1024.0
     return f"{num_bytes:.1f} PB"
+
+
+TRASH_DIR = Path.home() / ".Trash"
+
+
+def _trash_entries() -> set:
+    try:
+        return set(os.listdir(TRASH_DIR))
+    except OSError:
+        return set()
+
+
+def trash_and_locate(path: Path) -> Optional[Path]:
+    """Move `path` to the Trash with send2trash and return where it landed.
+
+    send2trash doesn't say where an item ends up, and the Trash renames
+    clashes ("LM Studio" becomes "LM Studio 2"). So we look at the Trash
+    before and after: exactly one new entry is our item. Anything else
+    (another volume's Trash, something else trashed at the same moment,
+    no permission to list the Trash) returns None, and `undo` falls back
+    to its careful name-matching rules.
+    """
+    before = _trash_entries()
+    send2trash(str(path))
+    new = _trash_entries() - before
+    return TRASH_DIR / new.pop() if len(new) == 1 else None
 
 
 def _get_report_dir() -> Path:
@@ -99,6 +127,7 @@ def generate_detailed_report(
                 "size_human": human_size(item.size_bytes),
                 "category": item.category,
                 "reason": item.reason,
+                "trash_path": str(item.trash_path) if item.trash_path else None,
             }
             for item in result.plan
         ],
@@ -242,7 +271,7 @@ def execute_trash_plan(
     for item in items:
         try:
             if item.path.exists():
-                send2trash(str(item.path))
+                item.trash_path = trash_and_locate(item.path)
                 moved += 1
                 bytes_moved += item.size_bytes
                 rprint(f"[green]✓[/] Trashed: {item.path} ({human_size(item.size_bytes)})")
