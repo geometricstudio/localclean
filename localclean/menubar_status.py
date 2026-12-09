@@ -66,7 +66,8 @@ def issues_from_status(status: dict) -> List[Issue]:
             area=area,
             status=st,
             text=_short(f"{area}: {details}" if details else area),
-            detail="\n\n".join(x for x in (details, action_text) if x),
+            detail=(action_text if action_text.startswith("•")
+                    else "\n\n".join(x for x in (details, action_text) if x)),
             action=AREA_ACTIONS.get(area, ""),
         ))
     out.sort(key=lambda i: 0 if i.status == "bad" else 1)

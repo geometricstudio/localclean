@@ -11,18 +11,67 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+### Added
+- Sleep: things you keep awake on purpose can be listed in `config.toml` under
+  `[sleep] expected` (default: Live Captions; e.g. add "External drive"). They show
+  as a note in `check` and the menu bar instead of counting as a sleep problem.
+- Dashboard: **Updates** tab — plain-language macOS/firmware status, what needs
+  attention with a button for each (Open Software Update, Update via Homebrew,
+  Open App Store, Open Login Items, Show in Finder), the automatic-update
+  switches, older apps, and an app signature check. "Check now" runs the check
+  from the window. A Security badge sits beside Health in the header and on the
+  Overview.
+- Dashboard: **Login items** tab (was Agents) adds "Background items from all
+  apps", grouped by app with running / switched-off / updater-off / leftover
+  labels and an Open Login Items settings button.
+- Uninstall (dashboard and CLI) also finds the app's system LaunchDaemons and the
+  helper tools they run, separates items that need the admin password, offers
+  the app's own uninstaller when it ships one (Citrix, Adobe, Maxon, …), and
+  reports exactly what moved and what is still there.
+- `python -m localclean <command>` works (added `localclean/__main__.py`).
+- `localclean updates`: read-only security update status. Pending macOS/Apple
+  updates via `softwareupdate --list` (on Apple silicon this covers firmware),
+  the automatic-update switches (Security Responses and XProtect data switched
+  off are flagged as urgent), when XProtect last changed, outdated Homebrew
+  casks/formulae and App Store apps (when `brew` / `mas` are installed), app
+  updaters switched off in Login Items, and third-party apps unchanged for over
+  a year. `--verify-signatures` adds `codesign --verify --deep --strict` per app
+  (catches bundles broken by tampering, or by `ubinary`/`languages`).
+  `--offline` skips Apple/App Store; `--json` for the dashboard.
+- Health checklist: "Security updates" row, from the last `updates` result plus
+  a live read of the auto-update switches (no network, so the 60s menu bar poll
+  stays cheap).
+- Hardware profile reads the system firmware version.
+- `agents --btm` groups helpers by app (several helpers share one name in System
+  Settings, which looks like duplicates), explains that switching an item off
+  doesn't remove it, warns when an app's updater is switched off, and lists
+  items whose plist or app no longer exists.
+
 ### Changed
 - Health commands: five names for three jobs are now three commands —
   `status` (quick look), `check` (full diagnostics) and `doctor` (setup).
   `health` and `diagnostics` still work but are hidden from `--help`.
   The menu bar's Full Diagnostics now opens `localclean check`.
+- The 2,200-line `cli.py` is now a `localclean/cli/` package grouped by job
+  (`overview`, `cleanup`, `system`, `security`), with `cli/__init__.py` as a
+  one-line-per-command table of contents. No behaviour change.
+- `undo` logic moved to `localclean/core/restore.py` so its safety rules can be
+  tested directly. `undo --list` now numbers reports 1, 2, 3…
 
 ### Fixed
+- `undo` could overwrite your work: "never overwrites existing files" was only
+  checked when the plan was shown. A file saved at that spot while you read the
+  plan was replaced with the old copy (a folder was moved *inside* the new one).
+  It is now checked again just before each move.
+- `undo` matched Trash items by name only, so two different folders with the
+  same name (e.g. `Application Support/LM Studio` and `Logs/LM Studio`) both
+  pointed at one Trash item and one could be restored to the wrong place.
+  Cleanups now record where each item landed in the Trash (`trash_path` in the
+  report). Older reports restore an item only when exactly one Trash item can be
+  it; otherwise it is shown as "? Ambiguous" and skipped, never guessed.
 - `ubinary` refuses to run on Intel Macs. It removes Intel code from apps,
   which on an Intel Mac is the only code the Mac can run. Checked in the
   command and again where apps are modified.
-
-### Fixed
 - Background Items: dumpbtm writes home folders as `/Users/<uid>/…`, so helpers
   in your own Library (Grammarly, Figma, Zoom, localclean's menu bar) were
   wrongly shown as "file no longer exists". Paths are now mapped to the real
@@ -59,39 +108,6 @@ correspond to git tags (`git tag`), not to copies of files.
   "switched off but still installed".
 - Acrobat's update service (ARMDC) is no longer listed as a leftover to review.
 
-### Added
-- Dashboard: **Updates** tab — plain-language macOS/firmware status, what needs
-  attention with a button for each (Open Software Update, Update via Homebrew,
-  Open App Store, Open Login Items, Show in Finder), the automatic-update
-  switches, older apps, and an app signature check. "Check now" runs the check
-  from the window. A Security badge sits beside Health in the header and on the
-  Overview.
-- Dashboard: **Login items** tab (was Agents) adds "Background items from all
-  apps", grouped by app with running / switched-off / updater-off / leftover
-  labels and an Open Login Items settings button.
-- Uninstall (dashboard and CLI) also finds the app's system LaunchDaemons and the
-  helper tools they run, separates items that need the admin password, offers
-  the app's own uninstaller when it ships one (Citrix, Adobe, Maxon, …), and
-  reports exactly what moved and what is still there.
-- `python -m localclean <command>` works (added `localclean/__main__.py`).
-- `localclean updates`: read-only security update status. Pending macOS/Apple
-  updates via `softwareupdate --list` (on Apple silicon this covers firmware),
-  the automatic-update switches (Security Responses and XProtect data switched
-  off are flagged as urgent), when XProtect last changed, outdated Homebrew
-  casks/formulae and App Store apps (when `brew` / `mas` are installed), app
-  updaters switched off in Login Items, and third-party apps unchanged for over
-  a year. `--verify-signatures` adds `codesign --verify --deep --strict` per app
-  (catches bundles broken by tampering, or by `ubinary`/`languages`).
-  `--offline` skips Apple/App Store; `--json` for the dashboard.
-- Health checklist: "Security updates" row, from the last `updates` result plus
-  a live read of the auto-update switches (no network, so the 60s menu bar poll
-  stays cheap).
-- Hardware profile reads the system firmware version.
-- `agents --btm` groups helpers by app (several helpers share one name in System
-  Settings, which looks like duplicates), explains that switching an item off
-  doesn't remove it, warns when an app's updater is switched off, and lists
-  items whose plist or app no longer exists.
-
 ### Tests
 - `tests/test_dashboard_api.py`: uninstall result honesty, admin split, vendor
   uninstaller search, Background Items grouping, input checks on the new buttons.
@@ -99,6 +115,11 @@ correspond to git tags (`git tag`), not to copies of files.
   settings, install history, findings and the health row.
 - `tests/test_agents_btm.py`: multi-UID parsing, disallowed handling, grouping,
   orphan detection, updater recommendations and `launchctl bootout` target.
+- `tests/test_restore.py`, `tests/test_executor_trash.py`: undo's safety rules
+  (never overwrite, never guess between same-named Trash items, recorded Trash
+  locations, reports never modified) against a temporary fake Trash.
+- `tests/test_sleep_assertions.py`: `[sleep] expected`, including a blank name
+  not hiding every sleep problem.
 
 ## [0.2.2] - 2026-10-22
 

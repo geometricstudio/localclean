@@ -86,15 +86,26 @@ def compute_health() -> HealthReport:
             rows.append(ChecklistRow("Sleep Prevention", "warn", names, advice))
     else:
         rows.append(ChecklistRow("Sleep Prevention", "ok", "Normal"))
-    # Things you turned on yourself: a note (no score change) so you remember to switch them off.
+    # Things you keep on on purpose: a note (no score change) so you can still see them.
     for b in (b for b in all_blockers if b.expected):
-        name = b.label[:-3] if b.label.endswith(" on") else b.label
-        rows.append(ChecklistRow(
-            name, "info", "on — Mac won't sleep while it runs",
-            f"{name} keeps the microphone open and the Mac awake. That's fine while you need it.\n\n"
-            "To switch it off: press Option-Command-F5 and untick it, or use "
-            "System Settings → Accessibility.",
-        ))
+        if b.label == "Live Captions on":
+            rows.append(ChecklistRow(
+                "Live Captions", "info", "on — Mac won't sleep while it runs",
+                "Live Captions keeps the microphone open and the Mac awake. That's fine while you need it.\n\n"
+                "To switch it off: press Option-Command-F5 and untick it, or use "
+                "System Settings → Accessibility.",
+            ))
+        elif b.kind == "ExternalMedia":
+            rows.append(ChecklistRow(
+                "External drive", "info", "mounted — Mac may not sleep",
+                "You've marked a connected drive as expected. Eject it in Finder when "
+                "you want the Mac to sleep. (Set in config.toml under sleep → expected.)",
+            ))
+        else:
+            rows.append(ChecklistRow(
+                b.label, "info", "keeping the Mac awake (expected)",
+                "Marked as expected in config.toml under sleep → expected.",
+            ))
 
     if storage.total_bytes:
         if storage.free_pct < 15:

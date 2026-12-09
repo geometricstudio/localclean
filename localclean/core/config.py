@@ -30,6 +30,9 @@ class AppConfig:
     large_files_min_size_mb: int = 100
     large_files_min_age_days: int = 30
     large_files_include_volumes: bool = False
+    # Sleep blockers you keep on on purpose: shown as a note, not a problem.
+    # Matched against the app or blocker name, e.g. "Live Captions", "External drive".
+    sleep_expected: List[str] = field(default_factory=lambda: ["Live Captions"])
     path: Optional[Path] = None
     loaded: bool = False
 
@@ -88,6 +91,13 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
     cfg.large_files_include_volumes = _as_bool(
         large.get("include_volumes"), False
     )
+
+    sleep = data.get("sleep") or {}
+    expected = sleep.get("expected")
+    if isinstance(expected, list):
+        # Your list replaces the default; an empty list keeps the default (Live Captions).
+        names = [str(x).strip() for x in expected if str(x).strip()]
+        cfg.sleep_expected = names or cfg.sleep_expected
 
     cfg.path = candidate
     cfg.loaded = True

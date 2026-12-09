@@ -426,12 +426,21 @@ class SleepBlocker:
     expected: bool = False  # something you turned on on purpose (e.g. Live Captions)
 
 
-# Apps that hold the Mac awake because you asked them to. They are reported
-# as a note, not counted as a sleep problem.
-EXPECTED_AWAKE_APPS = {"Live Captions"}
+# Default for things that hold the Mac awake because you asked them to;
+# config [sleep] expected overrides it.
+EXPECTED_AWAKE_DEFAULT = ("Live Captions",)
 
 
-def parse_assertions(text: str, name_for_pid=None, min_age_s: int = 60) -> List[SleepBlocker]:
+def _is_expected(names, *candidates: str) -> bool:
+    # Blank names are ignored: every label starts with "", so one stray ""
+    # in the config would otherwise hide every sleep problem.
+    names = [n.strip().lower() for n in names if n and n.strip()]
+    cands = [c.lower() for c in candidates if c]
+    return any(c.startswith(n) for n in names for c in cands)
+
+
+def parse_assertions(text: str, name_for_pid=None, min_age_s: int = 60,
+                     expected=EXPECTED_AWAKE_DEFAULT) -> List[SleepBlocker]:
     """`pmset -g assertions` → what is really keeping the Mac awake.
 
     Reads the per-process section only (the system-wide table lists every
@@ -467,9 +476,8 @@ def parse_assertions(text: str, name_for_pid=None, min_age_s: int = 60) -> List[
         for_pid = int(cm.group(1)) if cm else 0
         for_name = (name_for_pid(for_pid) if (for_pid and name_for_pid) else "") or ""
 
-        expected = for_name in EXPECTED_AWAKE_APPS
-        if expected:
-            label = f"{for_name} on"
+        if for_name == "Live Captions":
+            label = "Live Captions on"
         elif kind == "ExternalMedia":
             label = "External drive mounted"
         elif owner == "coreaudiod" and "audio-in" in extra_text:
@@ -484,11 +492,12 @@ def parse_assertions(text: str, name_for_pid=None, min_age_s: int = 60) -> List[
             label = _BUNDLE.search(name).group(1)
         else:
             label = owner
+        is_expected = _is_expected(expected, for_name, label)
         if label in seen:
             continue
         seen.add(label)
         out.append(SleepBlocker(label=label, kind=kind, owner=owner, age_s=age, pid=for_pid,
-                                expected=expected))
+                                expected=is_expected))
     return out
 
 
@@ -512,7 +521,12 @@ def sleep_blockers() -> List[SleepBlocker]:
             ["pmset", "-g", "assertions"],
             capture_output=True, text=True, timeout=6,
         ).stdout
-        return parse_assertions(text, name_for_pid=_process_name)
+        try:
+            from localclean.core.config import load_config
+            expected = load_config().sleep_expected
+        except Exception:
+            expected = EXPECTED_AWAKE_DEFAULT
+        return parse_assertions(text, name_for_pid=_process_name, expected=expected)
     except Exception:
         return []
 

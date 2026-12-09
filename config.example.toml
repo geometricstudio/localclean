@@ -78,3 +78,8 @@ scan_roots = [
 # Privacy sweep: default is the safe group only (no browser sign-out).
 [privacy]
 include_browsers_by_default = false
+
+# Sleep blockers you keep on on purpose. Listed in the menu bar as a note,
+# not counted as a sleep problem. Matched by name, e.g.:
+[sleep]
+expected = ["Live Captions"]          # add "External drive" if one is always connected

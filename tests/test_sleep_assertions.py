@@ -64,6 +64,35 @@ class ParseAssertionsTests(unittest.TestCase):
         self.assertTrue(lc[0].expected)
         self.assertFalse(any(b.expected for b in got if b is not lc[0]))
 
+    def test_external_drive_can_be_marked_expected(self):
+        got = parse_assertions(SAMPLE, expected=("Live Captions", "External drive"))
+        drive = [b for b in got if b.kind == "ExternalMedia"]
+        self.assertTrue(drive[0].expected)
+        self.assertFalse([b for b in got if b.label == "Claude"][0].expected)
+
+    def test_blank_expected_name_hides_nothing(self):
+        """A stray "" in the config must not mark every blocker as expected."""
+        got = parse_assertions(SAMPLE, expected=("", "  "))
+        self.assertFalse(any(b.expected for b in got))
+
+    def test_drive_is_a_problem_by_default(self):
+        drive = [b for b in parse_assertions(SAMPLE) if b.kind == "ExternalMedia"]
+        self.assertFalse(drive[0].expected)
+
+    def test_config_reads_sleep_expected(self):
+        try:
+            import tomllib  # noqa: F401
+        except ImportError:
+            self.skipTest("needs Python 3.11+ (tomllib)")
+        import tempfile
+        from pathlib import Path
+        from localclean.core.config import load_config
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "config.toml"
+            p.write_text('[sleep]\nexpected = ["Live Captions", "External drive"]\n')
+            self.assertEqual(load_config(p).sleep_expected, ["Live Captions", "External drive"])
+            self.assertEqual(load_config(Path(d) / "missing.toml").sleep_expected, ["Live Captions"])
+
     def test_microphone_without_name_lookup(self):
         self.assertIn("Microphone in use", [b.label for b in parse_assertions(SAMPLE)])
 
