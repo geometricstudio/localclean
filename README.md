@@ -1,8 +1,21 @@
 # localclean — Privacy-First, Fully Local macOS Maintenance
 
+[![tests](https://github.com/geometricstudio/localclean/actions/workflows/tests.yml/badge.svg)](https://github.com/geometricstudio/localclean/actions/workflows/tests.yml)
+![macOS 26+](https://img.shields.io/badge/macOS-26%2B-black)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 **A trustworthy, open, local-only alternative to CleanMyMac-style tools.**
 
 Everything runs on your Mac. No cloud, no telemetry, no accounts, no "phone home". You control every byte.
+
+localclean finds caches, logs, leftovers from uninstalled apps and other reclaimable space, explains
+what each item is, and only ever moves things to the Trash — after a dry run, with a report, and with
+`localclean undo` to put them back. It also has a health check, a security-update report, a menu bar
+companion and a dashboard window.
+
+**Requirements:** macOS 26 or later on Apple silicon, Python 3.11+. Built and tested daily on a
+16 GB M2 Pro Mac mini, so some advice (memory, Intel-code removal) is tuned for that kind of machine.
 
 ## Philosophy & Safety First
 
@@ -11,10 +24,12 @@ Cleaning tools are dangerous when done wrong. This project follows strict princi
 1. **Dry-run by default** — `localclean scan` never deletes anything. You must explicitly `--execute`.
 2. **Trash, don't unlink** — Files are moved to your Trash using `send2trash` (recoverable).
 3. **Full audit trail** — Every action produces a timestamped JSON + Markdown report in `~/localclean/reports/`.
-4. **Risk tiers** — Categories are clearly labeled (Low / Medium / Review / Developer).
-5. **User in control** — Powerful excludes, per-category selection, config file.
-6. **No magic** — Transparent Python code you can read and modify.
-7. **Respect macOS protections** — We never touch SIP-protected areas without explicit advanced flags.
+4. **Undo** — `localclean undo` puts items back from the Trash. It never overwrites a file that is already there,
+   and it never guesses between two Trash items with the same name: if it can't be certain, it says so and skips.
+5. **Risk tiers** — Categories are clearly labeled (Low / Medium / Review / Developer).
+6. **User in control** — Powerful excludes, per-category selection, config file.
+7. **No magic** — Transparent Python code you can read and modify.
+8. **Respect macOS protections** — We never touch SIP-protected areas without explicit advanced flags.
 
 ## What It Can Do (Current Capabilities)
 
@@ -46,22 +61,35 @@ Cleaning tools are dangerous when done wrong. This project follows strict princi
 - Full execution engine with detailed JSON + Markdown reports in `~/localclean/reports/`
 - Everything stays explicit and user-initiated (no aggressive background automation)
 
-## Quick Start
+## Install
+
+**With pipx** (the command-line tool only):
 
 ```bash
-cd Projects/localclean
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+pipx install git+https://github.com/geometricstudio/localclean
+localclean --help
+```
 
-# See what could be cleaned (completely safe)
-localclean scan
+**From source** (includes the dashboard and menu bar companion):
 
-# Or with more detail
+```bash
+git clone https://github.com/geometricstudio/localclean.git ~/Projects/localclean
+cd ~/Projects/localclean
+./setup.sh                    # creates .venv and installs everything
+./bin/install-localclean.sh   # optional: adds a `localclean` alias to ~/.zshrc
+source ~/.zshrc
+```
+
+The `bin/localclean` wrapper always runs the project's own virtual environment, so nothing has to be activated.
+
+## First steps
+
+```bash
+localclean status                      # one-screen overview
+localclean scan                        # what could be cleaned (changes nothing)
 localclean scan --detailed --category user_caches
-
-# When you're ready (still moves to Trash, not permanent delete)
-localclean clean --category user_caches --execute
+localclean clean --category user_caches --execute   # moves to Trash, after you confirm
+localclean undo                        # preview putting the last cleanup back
 ```
 
 ## Full Disk Access (Important)
@@ -88,8 +116,8 @@ You can set:
 Excellent local tools already exist (sweeprs [Rust TUI], Mole [Go], mac-cleanup scripts, etc.). Building our own gives:
 
 - 100% code you control and can audit line-by-line
-- Extreme safety defaults tailored to how *you* use the machine (heavy photo libraries, Adobe Creative Cloud, many side projects)
-- Beautiful local-first reporting and future integration with your other privacy / redaction / geometric tools
+- Extreme safety defaults tailored to how I use my machine (heavy photo libraries, Adobe Creative Cloud, many side projects)
+- Beautiful local-first reporting and future integration with my other privacy and redaction tools
 - A platform you can extend without worrying about telemetry or subscription pressure
 
 ## Current Status
@@ -158,49 +186,25 @@ localclean maintain --tasks memory_relief,launch_agents --execute
 localclean uninstall "AppName" --execute
 ```
 
-## Easy Running (Recommended)
+## Project layout
 
-After `./setup.sh`, make `localclean` available from anywhere:
-
-```bash
-cd ~/Projects/localclean
-./bin/install-localclean.sh
-source ~/.zshrc
+```
+localclean/
+  cli/            one file per group of commands; cli/__init__.py lists them all
+  core/           scanning, the Trash executor, reports, undo (restore.py), health, config
+  categories/     what counts as cleanable: caches, dev tools, Adobe, languages, …
+  maintenance/    system tasks, login items, updates, memory
+bin/              dashboard window, menu bar companion, launcher and installer
+tests/            unittest suite, run on every push by GitHub Actions
 ```
 
-Then just type `localclean` from any directory.
-
-**Manual options** (add to your `~/.zshrc`):
-
-```zsh
-# Easiest: Alias
-alias localclean='~/Projects/localclean/bin/localclean'
-
-# Or add to PATH
-export PATH="$HOME/Projects/localclean/bin:$PATH"
-```
-
-### Manual options
-
-**Option 1 – Alias (easiest)**
-Add this to your `~/.zshrc`:
-
-```zsh
-alias localclean='~/Projects/localclean/bin/localclean'
-```
-
-**Option 2 – Add to PATH**
-```zsh
-export PATH="$HOME/Projects/localclean/bin:$PATH"
-```
-
-Then reload with `source ~/.zshrc`.
-
-The wrapper script (`bin/localclean`) automatically activates the correct virtual environment.
+Run the tests with `python -m unittest discover tests`.
 
 ## Contributing / Using
 
-This is your personal tool. Fork it in your Projects folder, modify freely, and keep the safety model strict.
+A personal project, built in the open. Issues and suggestions are welcome; please keep the safety model
+strict — dry run first, Trash not delete, a report for everything. Changes are listed in
+[CHANGELOG.md](CHANGELOG.md). Released under the [MIT License](LICENSE).
 
 ---
 

@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "localclean"
+dynamic = ["version"]
+description = "Privacy-first, fully local macOS maintenance: dry-run by default, everything goes to the Trash, undo built in."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Graeme Gordon" }]
+requires-python = ">=3.11"
+classifiers = [
+    "Environment :: Console",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Systems Administration",
+    "Topic :: Utilities",
+]
+# Kept deliberately small, so the whole tool stays easy to audit.
+dependencies = [
+    "typer>=0.12",
+    "rich>=13.7",
+    "send2trash>=1.8.3",
+    "psutil>=5.9.8",
+]
+
+[project.optional-dependencies]
+# The dashboard window and the menu bar companion.
+gui = ["pywebview>=5.0", "rumps>=0.4"]
+
+[project.scripts]
+localclean = "localclean.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/geometricstudio/localclean"
+Changelog = "https://github.com/geometricstudio/localclean/blob/main/CHANGELOG.md"
+
+[tool.setuptools.dynamic]
+# Points at the package's __init__.py explicitly: the root launcher localclean.py
+# would otherwise be found first and the version lookup would fail.
+version = { attr = "localclean.__init__.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["localclean*"]
