@@ -11,6 +11,17 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+### Changed
+- Health commands: five names for three jobs are now three commands —
+  `status` (quick look), `check` (full diagnostics) and `doctor` (setup).
+  `health` and `diagnostics` still work but are hidden from `--help`.
+  The menu bar's Full Diagnostics now opens `localclean check`.
+
+### Fixed
+- `ubinary` refuses to run on Intel Macs. It removes Intel code from apps,
+  which on an Intel Mac is the only code the Mac can run. Checked in the
+  command and again where apps are modified.
+
 ### Fixed
 - Background Items: dumpbtm writes home folders as `/Users/<uid>/…`, so helpers
   in your own Library (Grammarly, Figma, Zoom, localclean's menu bar) were

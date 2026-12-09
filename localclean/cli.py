@@ -358,7 +358,7 @@ def status(ctx: typer.Context):
     rprint(f"Health: [{report.color}]{report.score}/100 — {report.label}[/]")
 
     rprint("\n[bold]Recommended next steps:[/]")
-    rprint("  [bold green]localclean health[/]        — full score + checklist")
+    rprint("  [bold green]localclean check[/]         — full score + checklist")
     rprint("  [bold green]localclean memory[/]        — 16 GB RAM advisor")
     rprint("  [bold green]localclean large[/]         — large & old files")
     rprint("  [bold green]localclean scan[/]          — reclaimable junk")
@@ -496,16 +496,16 @@ def maintain(
     )
 
 
-@app.command()
+@app.command(hidden=True)
 def health(ctx: typer.Context):
-    """Mac Mini Health Score + Checklist (same as diagnostics)."""
-    diagnostics(ctx)
+    """Old name for `check` — kept so existing habits and scripts still work."""
+    check(ctx)
 
 
-@app.command()
-def check(ctx: typer.Context):
-    """Full safe system diagnostics + recommendations (alias for diagnostics)."""
-    diagnostics(ctx)
+@app.command(hidden=True)
+def diagnostics(ctx: typer.Context):
+    """Old name for `check` — kept so existing habits and scripts still work."""
+    check(ctx)
 
 
 @app.command()
@@ -531,9 +531,9 @@ def smooth(ctx: typer.Context, execute: bool = typer.Option(False, "--execute", 
 
 
 @app.command()
-def diagnostics(ctx: typer.Context):
+def check(ctx: typer.Context):
     """
-    Full Safe System Diagnostics for Mac mini.
+    Full safe diagnostics: Health Score, checklist and detailed checks.
 
     Comprehensive, read-only diagnostics + clear recommendations.
     Nothing is executed until you explicitly run the suggested commands with --execute.
@@ -969,7 +969,7 @@ def history_cmd(ctx: typer.Context):
 
     rows = read_history(20)
     if not rows:
-        rprint("[yellow]No history yet. Run localclean health once.[/]")
+        rprint("[yellow]No history yet. Run localclean check once.[/]")
         return
     table = Table(title="Health history", show_lines=False)
     table.add_column("When", style="dim")
@@ -1365,6 +1365,14 @@ def ubinary(
         _human_size,
     )
     from rich.prompt import Confirm
+    from localclean.core.machine import detect_machine
+
+    if not detect_machine().is_apple_silicon:
+        rprint(
+            "[red]ubinary only runs on Apple Silicon Macs.[/] On an Intel Mac the Intel "
+            "code is what the Mac actually runs, so removing it would break apps."
+        )
+        raise typer.Exit(1)
 
     if execute and not modify_apps:
         rprint(

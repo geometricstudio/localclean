@@ -27,7 +27,7 @@ Cleaning tools are dangerous when done wrong. This project follows strict princi
 - Full app leftover removal (Application Support, Caches, Containers, Preferences, Launch Agents, etc.)
 
 ### Mac Mini Focused Diagnostics & Health
-- `localclean health` / `check` / `diagnostics` — Full system diagnostics with a Mac Mini Health Score (0-100) + actionable checklist
+- `localclean check` — Full system diagnostics with a Mac Mini Health Score (0-100) + actionable checklist (`health` and `diagnostics` still work as old names)
 - Memory scored from **swap + compressor** (not Apple's "free %" which looks fine while a 16 GB Mini is already swapping)
 - Load compared to core count (M2 Pro = 10 cores; a load of 2.5 is not a warning)
 - RAM advisor: Chrome / Adobe / Figma / LM Studio / Citrix grouped by cost
@@ -99,7 +99,7 @@ The tool is in a solid, usable state focused on **safe, explicit, Mac-mini-frien
 **Key working features:**
 - Comprehensive scanning and safe cleanup (caches, logs, browser data, Adobe, downloads, .DS_Store, app leftovers, etc.)
 - Full execution engine using `send2trash` + detailed timestamped reports
-- `localclean health` / `check` / `diagnostics` — Mac Mini Health Score + detailed safe system diagnostics with clear recommendations
+- `localclean check` — Mac Mini Health Score + detailed safe system diagnostics with clear recommendations
 - `localclean smooth` and `memory_relief` — explicit tools for perceived smoothness and low-RAM relief on 16GB M-series machines
 - Strong support for background process management (`agents`, launch_agents, login_items)
 - Interactive high-value App Uninstaller
@@ -136,7 +136,6 @@ The tool is already very useful in its current state for both junk removal and p
 # After running ./bin/install-localclean.sh + source ~/.zshrc
 
 localclean check                  # Full safe diagnostics + Health Score + Recommendations
-localclean health                 # Same thing (shorter name)
 localclean doctor                 # This Mac (chip, RAM, macOS version) + Full Disk Access
 localclean memory                 # Swap/compressor + per-app RAM advisor (16 GB)
 localclean large                  # Large & old files (home folders; --volumes for USB)

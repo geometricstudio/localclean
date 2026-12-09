@@ -33,12 +33,12 @@ class BrowserCachesCommandTests(unittest.TestCase):
 
 class DeadMethodDecisionsTests(unittest.TestCase):
     def test_full_check_is_not_a_menu_action(self):
-        """`localclean check` aliases diagnostics; Full Diagnostics already runs it."""
+        """Full Diagnostics runs `localclean check`; there is no second check item."""
         actions = wired_terminal_actions()
         self.assertNotIn("full_check", actions)
         self.assertNotIn("check", actions)
-        self.assertNotIn("localclean check", actions.values())
-        self.assertEqual(actions["diagnostics"], "localclean diagnostics")
+        self.assertEqual(actions["diagnostics"], "localclean check")
+        self.assertEqual(list(actions.values()).count("localclean check"), 1)
 
     def test_memory_relief_is_wired_as_execute(self):
         """Distinct from browser/Adobe tiles and from the full smoothness tune."""

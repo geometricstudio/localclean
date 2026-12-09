@@ -38,6 +38,7 @@ What we deliberately skip
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -536,6 +537,11 @@ def execute_thinning(
     dry_run    : If True (default), shows plan without making changes.
     use_sudo   : Use sudo for lipo + file replacement (needed for /Applications).
     """
+    if not dry_run and platform.machine() != "arm64":
+        # Defence in depth: the CLI checks too, but this is where apps get modified.
+        raise RuntimeError(
+            "Refusing to strip Intel slices: this Mac is not Apple Silicon."
+        )
     if dry_run:
         rprint("\n[bold yellow]DRY RUN — No changes will be made.[/]")
         rprint(f"Would process {len(candidates)} binaries across "

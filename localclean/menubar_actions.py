@@ -27,7 +27,7 @@ def smooth_command() -> str:
 
 
 def diagnostics_command() -> str:
-    return "localclean diagnostics"
+    return "localclean check"
 
 
 def agents_command() -> str:
@@ -37,8 +37,8 @@ def agents_command() -> str:
 def wired_terminal_actions() -> dict[str, str]:
     """Action id → command for every menu item that opens Terminal.
 
-    `localclean check` is not here: it is an alias of `diagnostics`,
-    already wired as Full Diagnostics.
+    Full Diagnostics (id "diagnostics") runs `localclean check`; there is
+    no separate check item.
     """
     return {
         "browser_caches": browser_caches_command(),
