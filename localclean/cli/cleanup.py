@@ -778,12 +778,13 @@ def undo(
         [dim]localclean undo --list           # Show all available reports[/]
         [dim]localclean undo --report path/to/report.json --execute[/]
     """
-    report_dir = Path.home() / "localclean" / "reports"
+    from localclean.core import restore
+
+    report_dir = restore.REPORT_DIR
 
     # ── List mode ───────────────────────────────────────────────────────────────
     if list_reports:
-        json_reports = sorted(report_dir.glob("*.json"), reverse=True)
-        if not json_reports:
+        if not any(report_dir.glob("*.json")):
             rprint("[yellow]No reports found in ~/localclean/reports/[/]")
             return
         table = Table(title="Available Cleanup Reports", show_lines=True)
@@ -793,58 +794,35 @@ def undo(
         table.add_column("Items", justify="right")
         table.add_column("Size", justify="right", style="green")
         table.add_column("File", style="dim")
-        for i, p in enumerate(json_reports[:20], 1):
-            try:
-                import json as _json
-                data = _json.loads(p.read_text())
-                if not data.get("executed", False):
-                    continue
-                table.add_row(
-                    str(i),
-                    data.get("timestamp", "?"),
-                    data.get("task", "?"),
-                    str(data["summary"]["items_moved"]),
-                    data["summary"]["total_size_human"],
-                    p.name,
-                )
-            except Exception:
-                continue
+        for i, p, data in restore.list_reports(report_dir):
+            table.add_row(
+                str(i),
+                data.get("timestamp", "?"),
+                data.get("task", "?"),
+                str(data["summary"]["items_moved"]),
+                data["summary"]["total_size_human"],
+                p.name,
+            )
         console.print(table)
         rprint("\n[dim]Use --report <filename> to undo a specific report.[/]")
         return
 
     # ── Find report ──────────────────────────────────────────────────────────────
-    import json as _json
-
     if report:
-        report_path = Path(report)
-        if not report_path.is_absolute():
-            report_path = report_dir / report
-        if not report_path.exists():
-            rprint(f"[red]Report not found:[/] {report_path}")
+        try:
+            report_path = restore.resolve_report(report, report_dir)
+        except FileNotFoundError as e:
+            rprint(f"[red]Report not found:[/] {e}")
             raise typer.Exit(1)
     else:
-        # Use latest executed report
-        json_reports = sorted(
-            [p for p in report_dir.glob("*.json")],
-            reverse=True,
-        )
-        executed_reports = []
-        for p in json_reports:
-            try:
-                data = _json.loads(p.read_text())
-                if data.get("executed") and data["summary"]["items_moved"] > 0:
-                    executed_reports.append(p)
-            except Exception:
-                continue
-        if not executed_reports:
+        report_path = restore.latest_undoable_report(report_dir)
+        if report_path is None:
             rprint("[yellow]No executed cleanup reports found. Nothing to undo.[/]")
             raise typer.Exit(0)
-        report_path = executed_reports[0]
 
     # ── Load report ────────────────────────────────────────────────────────────
     try:
-        data = _json.loads(report_path.read_text())
+        data = restore.load_report(report_path)
     except Exception as e:
         rprint(f"[red]Could not read report:[/] {e}")
         raise typer.Exit(1)
@@ -869,63 +847,8 @@ def undo(
         rprint("[yellow]No items in this report.[/]")
         return
 
-    # ── Find each item in Trash ──────────────────────────────────────────────────
-    trash = Path.home() / ".Trash"
-
-    from typing import NamedTuple
-    class RestoreCandidate(NamedTuple):
-        original_path: Path
-        trash_path: Optional[Path]
-        size_human: str
-        status: str  # 'found' | 'missing' | 'exists'
-
-    candidates = []
-    for item in items:
-        original = Path(item["path"])
-        size_human = item.get("size_human", "?")
-
-        # Safety: never restore if destination already exists
-        if original.exists():
-            candidates.append(RestoreCandidate(
-                original_path=original,
-                trash_path=None,
-                size_human=size_human,
-                status="exists",
-            ))
-            continue
-
-        # Find in Trash by name (send2trash preserves filename)
-        name = original.name
-        trash_candidate = trash / name
-
-        # Also check numbered variants: filename (1).ext, filename (2).ext etc.
-        if not trash_candidate.exists():
-            import re as _re
-            stem = original.stem
-            suffix = original.suffix
-            matches = [
-                p for p in trash.iterdir()
-                if p.stem.startswith(stem) and p.suffix == suffix
-                and _re.match(rf"{_re.escape(stem)}(\s\(\d+\))?$", p.stem)
-            ] if trash.exists() else []
-            trash_candidate = matches[0] if matches else None
-        
-        if trash_candidate and trash_candidate.exists():
-            candidates.append(RestoreCandidate(
-                original_path=original,
-                trash_path=trash_candidate,
-                size_human=size_human,
-                status="found",
-            ))
-        else:
-            candidates.append(RestoreCandidate(
-                original_path=original,
-                trash_path=None,
-                size_human=size_human,
-                status="missing",
-            ))
-
-    # ── Show plan table ──────────────────────────────────────────────────────────
+    # ── Plan (changes nothing) ─────────────────────────────────────────────────
+    candidates = restore.plan_restore(items)
     found   = [c for c in candidates if c.status == "found"]
     missing = [c for c in candidates if c.status == "missing"]
     exists  = [c for c in candidates if c.status == "exists"]
@@ -972,9 +895,7 @@ def undo(
     errors = []
     for c in found:
         try:
-            # Ensure parent directory exists
-            c.original_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(c.trash_path), str(c.original_path))
+            restore.restore_one(c)
             rprint(f"  [green]✓[/] Restored: {c.original_path}")
             restored += 1
         except Exception as e:
