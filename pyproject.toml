@@ -38,9 +38,7 @@ Homepage = "https://github.com/geometricstudio/localclean"
 Changelog = "https://github.com/geometricstudio/localclean/blob/main/CHANGELOG.md"
 
 [tool.setuptools.dynamic]
-# Points at the package's __init__.py explicitly: the root launcher localclean.py
-# would otherwise be found first and the version lookup would fail.
-version = { attr = "localclean.__init__.__version__" }
+version = { attr = "localclean.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["localclean*"]

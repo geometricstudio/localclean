@@ -41,11 +41,11 @@ class DashboardApi:
     def smartscan(self) -> str:
         """Run smartscan --json via CLI subprocess and return raw JSON string."""
         try:
+            from localclean.launch import cli_command
             venv_python = PROJECT_DIR / ".venv" / "bin" / "python"
-            cli_script  = PROJECT_DIR / "localclean.py"
 
             result = subprocess.run(
-                [str(venv_python), str(cli_script), "smartscan", "--json"],
+                cli_command(venv_python) + ["smartscan", "--json"],
                 capture_output=True,
                 text=True,
                 timeout=180,
@@ -88,8 +88,8 @@ class DashboardApi:
             if not command.strip().startswith("localclean"):
                 return json.dumps({"success": False, "error": "Only localclean commands allowed"})
 
+            from localclean.launch import cli_command
             venv_python = PROJECT_DIR / ".venv" / "bin" / "python"
-            cli_script  = PROJECT_DIR / "localclean.py"
             args = command.strip().split()[1:]  # strip 'localclean' prefix
 
             # Add --force to clean/maintain/devclean/languages commands so the
@@ -107,7 +107,7 @@ class DashboardApi:
             env["TERM"] = "dumb"  # Disables Rich TTY detection
 
             result = subprocess.run(
-                [str(venv_python), str(cli_script)] + args,
+                cli_command(venv_python) + args,
                 capture_output=True,
                 text=True,
                 timeout=180,

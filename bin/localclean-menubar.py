@@ -94,7 +94,7 @@ class LocalCleanMenubar(rumps.App):
         try:
             project_dir = Path(self._get_project_dir())
             venv_python = project_dir / ".venv" / "bin" / "python"
-            cmd = [str(venv_python), "-m", "localclean.menubar_status"]
+            cmd = [str(venv_python), "-P", "-m", "localclean.menubar_status"]
             if want_caches:
                 cmd.append("--caches")
             r = subprocess.run(cmd, capture_output=True, text=True,
@@ -206,11 +206,11 @@ class LocalCleanMenubar(rumps.App):
     def _run_localclean(self, args: list[str], window_title: str):
         try:
             project_dir = Path(self._get_project_dir())
+            from localclean.launch import cli_command
             venv_python = project_dir / ".venv" / "bin" / "python"
-            cli_script = project_dir / "localclean.py"
 
             result = subprocess.run(
-                [str(venv_python), str(cli_script)] + args,
+                cli_command(venv_python) + args,
                 capture_output=True,
                 text=True,
                 timeout=45,

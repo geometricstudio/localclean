@@ -20,7 +20,14 @@ correspond to git tags (`git tag`), not to copies of files.
   task each had their own copy of the `tmutil` code. They now share
   `maintenance/snapshots.py`, with tests.
 
+- Retired the root `localclean.py` launcher. The `bin/localclean` wrapper, the
+  dashboard, the menu bar and SmartScan's "execute P1" all start commands the
+  same way now: `python -P -m localclean` (`localclean/launch.py`).
+
 ### Fixed
+- Starting localclean from your home folder could pick up `~/localclean` (the
+  reports folder) instead of the real package; `-P` stops Python looking in the
+  current folder first. A test reproduces this.
 - `snapshots` said "No local Time Machine snapshots found" when `tmutil` itself
   failed (e.g. no Full Disk Access). It now says it couldn't list them.
 

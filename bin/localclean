@@ -22,7 +22,6 @@ SCRIPT_DIR="${0:A:h}"
 PROJECT_DIR="$(dirname "$SCRIPT_DIR")"
 VENV_DIR="$PROJECT_DIR/.venv"
 PYTHON="$VENV_DIR/bin/python"
-CLI="$PROJECT_DIR/localclean.py"
 
 if [[ ! -x "$PYTHON" ]]; then
     echo "localclean: Virtual environment not found at $VENV_DIR"
@@ -35,5 +34,7 @@ if [[ ! -x "$PYTHON" ]]; then
     fi
 fi
 
-# Run the CLI using the project's Python (no need to activate the whole venv)
-exec "$PYTHON" "$CLI" "$@"
+# Run the CLI using the project's Python (no need to activate the whole venv).
+# -P: don't look in the current folder first — from your home folder that would
+# find ~/localclean (the reports folder) instead of the real package.
+exec "$PYTHON" -P -m localclean "$@"

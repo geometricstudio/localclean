@@ -729,11 +729,9 @@ def execute_p1(findings: List[Finding]) -> None:
         try:
             # Run the localclean command as a subprocess
             cmd_parts = f.command.split()
-            # Replace 'localclean' with the venv python path for reliability
-            import sys
-            venv_python = sys.executable
-            script = str(Path(__file__).parent.parent / "localclean.py")
-            full_cmd = [venv_python, script] + cmd_parts[1:]  # strip 'localclean'
+            # Run it with this same Python (the project's venv) for reliability
+            from localclean.launch import cli_command
+            full_cmd = cli_command() + cmd_parts[1:]  # strip 'localclean'
             result = subprocess.run(full_cmd, timeout=120)
             if result.returncode == 0:
                 rprint(f"  [green]✓ Done[/]")
