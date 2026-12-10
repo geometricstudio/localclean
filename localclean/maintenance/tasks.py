@@ -102,20 +102,14 @@ def _top_hogs(dry_run: bool) -> str:
 
 def _tmutil_snapshots(dry_run: bool) -> str:
     """List local Time Machine snapshots (can be huge on APFS)."""
-    import subprocess
+    from localclean.maintenance.snapshots import SnapshotListError, list_local_snapshots
     try:
-        result = subprocess.run(
-            ["tmutil", "listlocalsnapshots", "/"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return "Local Time Machine snapshots:\n" + result.stdout.strip()
-        else:
-            return "No local Time Machine snapshots found, or tmutil not available."
-    except Exception as e:
+        snaps = list_local_snapshots()
+    except SnapshotListError as e:
         return f"Could not query Time Machine snapshots: {e}"
+    if not snaps:
+        return "No local Time Machine snapshots found."
+    return "Local Time Machine snapshots:\n" + "\n".join(s.name for s in snaps)
 
 
 # =============================================================================

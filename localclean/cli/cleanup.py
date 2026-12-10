@@ -947,16 +947,15 @@ def snapshots(
         [dim]localclean snapshots              # List + preview[/]
         [dim]localclean snapshots --execute    # Delete all local snapshots[/]
     """
-    result = subprocess.run(
-        ["tmutil", "listlocalsnapshots", "/"],
-        capture_output=True, text=True, timeout=10,
+    from localclean.maintenance.snapshots import (
+        SnapshotListError, delete_snapshot, list_local_snapshots,
     )
 
-    snapshots_list = [
-        line.strip()
-        for line in result.stdout.splitlines()
-        if line.strip().startswith("com.apple.TimeMachine.")
-    ]
+    try:
+        snapshots_list = list_local_snapshots()
+    except SnapshotListError as e:
+        snapshots_list = None
+        list_error = str(e)
 
     console.print(Panel.fit(
         "[bold cyan]localclean snapshots[/] — Local Time Machine Snapshots\n"
@@ -965,6 +964,10 @@ def snapshots(
         border_style="cyan",
     ))
 
+    if snapshots_list is None:
+        rprint(f"[yellow]Couldn't list local snapshots:[/] {list_error}")
+        rprint("[dim]This is not the same as having none. Full Disk Access for your terminal often fixes it.[/]")
+        raise typer.Exit(1)
     if not snapshots_list:
         rprint("[green]No local Time Machine snapshots found.[/]")
         return
@@ -974,8 +977,7 @@ def snapshots(
     table.add_column("Date", style="dim")
     table.add_column("Purgeable", justify="center")
     for snap in snapshots_list:
-        date = snap.replace("com.apple.TimeMachine.", "").replace(".local", "")
-        table.add_row(snap, date, "[green]Yes[/]")
+        table.add_row(snap.name, snap.date, "[green]Yes[/]")
     console.print(table)
 
     rprint(f"\n[bold]{len(snapshots_list)} snapshot(s) found[/] — all purgeable, external backup unaffected.")
@@ -997,27 +999,14 @@ def snapshots(
     freed_total = 0
     errors = []
     for snap in snapshots_list:
-        date = snap.replace("com.apple.TimeMachine.", "").replace(".local", "")
-        try:
-            # Get free space before
-            before = shutil.disk_usage("/").free
-            del_result = subprocess.run(
-                ["tmutil", "deletelocalsnapshots", date],
-                capture_output=True, text=True, timeout=60,
-            )
-            after = shutil.disk_usage("/").free
-            freed = max(0, after - before)
-            freed_total += freed
-            if del_result.returncode == 0:
-                rprint(f"  [green]✓[/] Deleted {snap}"
-                       + (f" [dim](+{freed // (1024*1024)} MB freed)[/]" if freed > 1024*1024 else ""))
-            else:
-                err = del_result.stderr.strip() or del_result.stdout.strip()
-                rprint(f"  [red]✗[/] {snap}: {err}")
-                errors.append(snap)
-        except Exception as e:
-            rprint(f"  [red]✗[/] {snap}: {e}")
-            errors.append(snap)
+        res = delete_snapshot(snap)
+        freed_total += res.freed_bytes
+        if res.ok:
+            rprint(f"  [green]✓[/] Deleted {snap.name}"
+                   + (f" [dim](+{res.freed_bytes // (1024*1024)} MB freed)[/]" if res.freed_bytes > 1024*1024 else ""))
+        else:
+            rprint(f"  [red]✗[/] {snap.name}: {res.error}")
+            errors.append(snap.name)
 
     rprint()
     if errors:

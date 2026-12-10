@@ -16,6 +16,13 @@ correspond to git tags (`git tag`), not to copies of files.
   `smartscan.build_dashboard_payload()`, one small function per dashboard section.
   The JSON is unchanged; new tests cover its shape, a failing section staying
   empty, and nothing but JSON reaching stdout.
+- Time Machine snapshots: the `snapshots` command, SmartScan and the `maintain`
+  task each had their own copy of the `tmutil` code. They now share
+  `maintenance/snapshots.py`, with tests.
+
+### Fixed
+- `snapshots` said "No local Time Machine snapshots found" when `tmutil` itself
+  failed (e.g. no Full Disk Access). It now says it couldn't list them.
 
 ## [0.3.0] - 2026-12-10
 

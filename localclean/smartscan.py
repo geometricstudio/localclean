@@ -453,31 +453,10 @@ def _scan_timemachine_snapshots() -> List[Finding]:
     """
     findings = []
     try:
-        result = subprocess.run(
-            ["tmutil", "listlocalsnapshots", "/"],
-            capture_output=True, text=True, timeout=10,
-        )
-        if result.returncode != 0:
-            return findings
-
-        snapshots = [
-            line.strip()
-            for line in result.stdout.splitlines()
-            if line.strip().startswith("com.apple.TimeMachine.")
-        ]
-
+        from localclean.maintenance.snapshots import list_local_snapshots
+        snapshots = list_local_snapshots()
         if not snapshots:
             return findings
-
-        # Build delete command — deletes all local snapshots at once
-        # Each snapshot name is like: com.apple.TimeMachine.2026-06-11-011208.local
-        # tmutil deletelocalsnapshots takes the date portion: 2026-06-11-011208
-        dates = []
-        for snap in snapshots:
-            # Extract date: com.apple.TimeMachine.YYYY-MM-DD-HHMMSS.local
-            parts = snap.replace(".local", "").split(".")
-            if len(parts) >= 3:
-                dates.append(parts[-1])  # e.g. 2026-06-11-011208
 
         count = len(snapshots)
         # Size is hard to measure precisely (APFS CoW), so we report count only.
