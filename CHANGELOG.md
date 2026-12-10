@@ -11,6 +11,19 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+### Added
+- `localclean privacy --net` — read-only network watch. Three answers: new
+  destinations since you last looked, the top 5 senders in the last 24 hours,
+  and apps that sent over 1 MB while nobody was using the Mac. Destinations are
+  reverse-DNS names grouped by domain (`1e100.net`, not a changing server name);
+  the first day only learns what's normal. Also in the dashboard, at the top of
+  the Privacy tab; opening it counts as having looked. The menu bar takes a
+  sample every 15 minutes (`nettop`, `lsof`, `ioreg`); new destinations show as
+  an amber item that opens the Privacy tab, until looked at. SmartScan shows the
+  same as a P3 line. Stored in
+  `~/localclean/reports/net-history.jsonl` and `net-seen.json`. Nothing is
+  blocked and nothing is sent anywhere. Logic in `core/netwatch.py`, with tests.
+
 ### Changed
 - The dashboard's data feed (`smartscan --json`) moved out of the CLI command into
   `smartscan.build_dashboard_payload()`, one small function per dashboard section.

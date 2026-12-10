@@ -11,6 +11,7 @@ from localclean.menubar_status import (
     human,
     indicator,
     issues_from_status,
+    network_row,
     notes_from_status,
 )
 
@@ -66,6 +67,18 @@ class IssuesTests(unittest.TestCase):
         for cmd in issue_terminal_actions().values():
             self.assertNotIn("--execute", cmd)
             self.assertNotIn("--relieve", cmd)
+
+
+class NetworkRowTests(unittest.TestCase):
+    def test_nothing_new_nothing_shown(self):
+        self.assertIsNone(network_row(""))
+
+    def test_new_destinations_are_amber_and_open_the_privacy_tab(self):
+        st = {"rows": [network_row("2 new destinations (node)")]}
+        (issue,) = issues_from_status(st)
+        self.assertEqual(issue.text, "Network: 2 new destinations (node)")
+        self.assertEqual(issue.action, "tab:privacy")
+        self.assertEqual(indicator([issue], {}), "🟡")
 
 
 class NotesTests(unittest.TestCase):

@@ -556,9 +556,74 @@ function renderOverview() {
   setContent(html);
 }
 
+// Network watch — fetched when the Privacy tab first opens (that counts as "looked").
+var net = { loading: false, data: null };
+
+function loadNetwork() {
+  if (net.loading) return;
+  net.loading = true;
+  callApi('network_report', [], function(d) {
+    net.loading = false; net.data = d;
+    if (activeTab === 'privacy') renderPrivacy();
+  });
+}
+
+function refreshNetwork() { net.data = null; renderPrivacy(); }
+
+function netTime(t) {
+  if (!t) return '—';
+  var d = new Date(t * 1000), now = new Date();
+  var hm = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  return d.toDateString() === now.toDateString() ? hm
+    : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ' ' + hm;
+}
+
+function netTable(head, rows, empty) {
+  if (!rows.length) return '<div class="muted" style="padding:4px 0 10px">' + empty + '</div>';
+  var h = '<table class="row-table"><tr>' + head.map(function(x) { return '<th>' + x + '</th>'; }).join('') + '</tr>';
+  rows.forEach(function(r) { h += '<tr>' + r.join('') + '</tr>'; });
+  return h + '</table>';
+}
+
+function networkSection() {
+  var d = net.data;
+  var html = '<div class="section"><div class="section-header"><span class="section-title p3">Network watch &mdash; read-only</span>';
+  html += '<span class="section-total">' + (d && d.watching_since ? 'last sample ' + netTime(d.last_sample) + ' &middot; ' : '');
+  html += '<a href="#" onclick="refreshNetwork();return false">Refresh</a></span></div><div class="finding"><div class="finding-info" style="width:100%">';
+  if (!d) {
+    if (!net.loading) loadNetwork();
+    return html + '<div class="muted">Checking…</div></div></div></div>';
+  }
+  if (d.error) html += '<div class="hint">Couldn\'t take a sample: ' + esc(d.error) + '</div>';
+  if (!d.watching_since) {
+    return html + '<div class="muted">Nothing recorded yet. The menu bar takes a sample every 15 minutes while it runs.</div></div></div></div>';
+  }
+  if (d.learning_until) {
+    html += '<div class="muted" style="padding-bottom:8px">Learning what\'s normal until ' + netTime(d.learning_until) +
+            '. New destinations are reported after that.</div>';
+  }
+  var sub = function(t) { return '<div class="name" style="font-weight:600;margin:6px 0 4px">' + t + '</div>'; };
+  html += sub('New destinations since you last looked');
+  html += netTable(['App', 'Destination', 'First seen'], (d.new || []).map(function(r) {
+    return ['<td class="name">' + esc(r.app) + '</td>', '<td>' + esc(r.dest) + '</td>', '<td class="muted">' + netTime(r.first_seen) + '</td>'];
+  }), 'None.');
+  html += sub('Top senders, last 24 hours');
+  html += netTable(['App', 'Sent', 'Received'], (d.top || []).map(function(r) {
+    return ['<td class="name">' + esc(r.app) + '</td>', '<td class="num">' + humanSize(r.sent) + '</td>', '<td class="num muted">' + humanSize(r.received) + '</td>'];
+  }), 'No traffic recorded yet (needs two samples, 15 minutes apart).');
+  html += sub('Sending while nobody was using the Mac');
+  html += netTable(['App', 'Sent while idle', 'Times'], (d.idle || []).map(function(r) {
+    return ['<td class="name">' + esc(r.app) + '</td>', '<td class="num">' + humanSize(r.sent) + '</td>', '<td class="num muted">' + r.windows + '</td>'];
+  }), 'None.');
+  html += '<div class="finding-note" style="margin-top:8px">Names come from reverse DNS, grouped by domain; an address means the server has no name. ' +
+          'Only your own apps\' connections are visible. Nothing is blocked and nothing leaves this Mac.</div>';
+  return html + '</div></div></div>';
+}
+
 function renderPrivacy() {
   var items = currentData.privacy || [];
   var html = '<div class="main">';
+  html += networkSection();
   html += '<div class="hint">Safe group: recents, saved windows, Quick Look, clipboard. Browser group signs you out of websites. Mailboxes and Photos are never touched.</div>';
   html += '<div class="toolbar">';
   html += '<button class="exec-btn p2" onclick="runPrivacy(false)">Sweep safe group</button>';

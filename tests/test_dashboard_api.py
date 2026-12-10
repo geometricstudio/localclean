@@ -122,6 +122,16 @@ class DashboardApiTests(unittest.TestCase):
     def setUp(self):
         self.api = dash.DashboardApi()
 
+    def test_network_report_is_json_and_counts_as_looked(self):
+        from localclean.core import netwatch
+        rep = netwatch.NetReport(watching_since=1.0, learning_until=None, last_sample=2.0,
+                                 hours_covered=1.0, new=[("App", "x.com", 5.0)])
+        with patch("localclean.core.netwatch.look", return_value=(rep, "")) as look:
+            d = json.loads(self.api.network_report())
+        look.assert_called_once()
+        self.assertTrue(d["success"])
+        self.assertEqual(d["new"][0]["dest"], "x.com")
+
     def test_background_items_groups_and_flags_updater_off(self):
         rep = BtmReport(items=parse_dumpbtm(SAMPLE), current_uid="501")
         with patch("localclean.maintenance.btm.read_btm", return_value=rep), \

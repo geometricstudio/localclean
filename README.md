@@ -171,6 +171,7 @@ localclean smooth                 # Safe, explicit actions for perceived smoothn
 localclean agents                 # Launch Agents + Background Items
 localclean privacy                # Recents, saved windows, Quick Look, clipboard
 localclean privacy --browsers     # Also cookies/history (signs you out)
+localclean privacy --net          # Which apps talk to the internet (read-only)
 localclean protect                # Local PUA leftovers + XProtect status (not cloud AV)
 localclean space                  # Folder map + Mail downloads + iOS backups
 localclean history                # Health score over time

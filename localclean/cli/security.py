@@ -41,13 +41,22 @@ def privacy(
         help="Include Safari/Chrome/Brave/Edge/Arc/Firefox cookies and history (logs you out).",
     ),
     force: bool = typer.Option(False, "--force", help="Skip confirmation (GUI). Requires --execute."),
+    net: bool = typer.Option(
+        False, "--net",
+        help="Network watch instead: new destinations, top senders, sending while idle. Read-only.",
+    ),
 ):
     """
     Privacy sweep — recents, saved windows, Quick Look thumbs, clipboard.
 
     Default is the SAFE group only. Add --browsers to clear cookies/history
     (you will be signed out of websites). Dry-run until --execute.
+
+    --net shows which apps talk to the internet instead (nothing is cleared).
     """
+    if net:
+        _privacy_net()
+        return
     from localclean.categories.privacy import (
         build_privacy_plan, clear_clipboard, collect_privacy_targets,
     )
@@ -91,6 +100,76 @@ def privacy(
         execute_trash_plan(plan, dry_run=False, task_name="privacy", force=True)
     clip = clear_clipboard()
     rprint(f"[green]{clip}[/]")
+
+
+def _privacy_net() -> None:
+    """`privacy --net`: three answers from the network watch. Read-only."""
+    from datetime import datetime
+    from rich.markup import escape
+    from localclean.core import netwatch
+
+    def when(t: float) -> str:
+        d = datetime.fromtimestamp(t)
+        return d.strftime("%H:%M") if d.date() == datetime.now().date() else d.strftime("%d %b %H:%M")
+
+    rep, error = netwatch.look()
+
+    head = "[bold cyan]localclean privacy --net[/] — Network watch (read-only)"
+    if rep.watching_since is not None:
+        head += (f"\nWatching since {when(rep.watching_since)}  ·  last sample "
+                 f"{when(rep.last_sample) if rep.last_sample else '—'}  ·  "
+                 f"last 24 h covered: {rep.hours_covered:.0f} h")
+    console.print(Panel.fit(head, border_style="cyan"))
+
+    if error:
+        rprint(f"[yellow]Couldn't take a sample: {escape(error)}[/]")
+    if rep.watching_since is None:
+        rprint("Nothing recorded yet. The menu bar takes a sample every 15 minutes "
+               "while it runs; run this again later.")
+        return
+    if rep.learning_until:
+        rprint(f"[dim]Learning what's normal until {when(rep.learning_until)}. "
+               "New destinations are reported after that.[/]")
+
+    rprint("\n[bold]New destinations since you last looked[/]")
+    if rep.new:
+        t = Table(expand=True)
+        t.add_column("App", style="cyan")
+        t.add_column("Destination")
+        t.add_column("First seen", style="dim")
+        for app, dest, ts in rep.new:
+            t.add_row(escape(app), escape(dest), when(ts))
+        console.print(t)
+    else:
+        rprint("[green]None.[/]")
+
+    rprint("\n[bold]Top senders, last 24 h[/]")
+    if rep.top:
+        t = Table(expand=True)
+        t.add_column("App", style="cyan")
+        t.add_column("Sent", justify="right", style="yellow")
+        t.add_column("Received", justify="right", style="dim")
+        for app, sent, received in rep.top:
+            t.add_row(escape(app), human_bytes(sent), human_bytes(received))
+        console.print(t)
+    else:
+        rprint("[dim]No traffic recorded yet (needs two samples).[/]")
+
+    rprint(f"\n[bold]Sending while the Mac was idle[/] [dim](over 1 MB in a window with no keyboard or mouse use)[/]")
+    if rep.idle:
+        t = Table(expand=True)
+        t.add_column("App", style="cyan")
+        t.add_column("Sent while idle", justify="right", style="yellow")
+        t.add_column("Windows", justify="right", style="dim")
+        for app, sent, windows in rep.idle:
+            t.add_row(escape(app), human_bytes(sent), str(windows))
+        console.print(t)
+    else:
+        rprint("[green]None.[/]")
+
+    rprint("\n[dim]Destinations come from reverse DNS (the server's name), grouped by domain. "
+           "Without sudo only your own apps' connections are visible; system services "
+           "still count in the totals. Nothing is blocked and nothing leaves this Mac.[/]")
 
 
 def protect(

@@ -33,6 +33,7 @@ AREA_ACTIONS: Dict[str, str] = {
     "Memory": "term:memory",
     "Load": "term:memory",
     "Sleep Prevention": "",  # dialog listing each blocker and how long it has held
+    "Network": "tab:privacy",
 }
 
 DASHBOARD_TABS = ("overview", "updates", "agents", "apps", "files", "privacy", "protect")
@@ -109,6 +110,19 @@ def human(n: int) -> str:
     return f"{n} B"
 
 
+def network_row(summary: str) -> Optional[dict]:
+    """An amber row when the network watch has new destinations; None otherwise.
+
+    It stays until they've been looked at (dashboard Privacy tab or
+    `localclean privacy --net`). Added after compute_health(), so it never
+    changes the health score.
+    """
+    if not summary:
+        return None
+    return {"area": "Network", "status": "warn", "details": summary,
+            "action": "Opens the dashboard's Privacy tab (read-only)."}
+
+
 # ── Live collection (macOS) ───────────────────────────────────────────────
 
 def cache_sizes() -> Dict[str, int]:
@@ -133,13 +147,29 @@ def collect_status(include_caches: bool = False) -> dict:
     from localclean.core.health import compute_health
 
     rep = compute_health()
+    rows = [asdict(r) for r in rep.checklist]
+    row = network_row(_network_summary())
+    if row:
+        rows.append(row)
     return {
         "score": rep.score,
         "label": rep.label,
         "checked_at": datetime.now().strftime("%H:%M"),
-        "rows": [asdict(r) for r in rep.checklist],
+        "rows": rows,
         "caches": cache_sizes() if include_caches else None,
     }
+
+
+def _network_summary() -> str:
+    """Sample the network watch if it's due (every 15 min), then its one-line summary."""
+    try:
+        import time
+        from localclean.core import netwatch
+        netwatch.maybe_sample()
+        state = netwatch.load_state()
+        return netwatch.summary_line(netwatch.build_report(state, [], time.time()))
+    except Exception:
+        return ""
 
 
 if __name__ == "__main__":

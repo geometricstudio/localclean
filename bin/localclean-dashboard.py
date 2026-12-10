@@ -310,6 +310,17 @@ class DashboardApi:
         r = subprocess.run(["open", url], capture_output=True, text=True, timeout=10)
         return json.dumps({"success": r.returncode == 0, "error": r.stderr.strip()})
 
+    # ── Network watch (Privacy tab) ────────────────────────────────────────
+
+    def network_report(self) -> str:
+        """Same as `privacy --net`: samples if due; opening the tab counts as having looked."""
+        try:
+            from localclean.core import netwatch
+            rep, error = netwatch.look()
+            return json.dumps({"success": True, "error": error, **netwatch.report_to_dict(rep)})
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
     # ── Security updates ───────────────────────────────────────────────────
 
     def updates_status(self) -> str:

@@ -526,6 +526,26 @@ def _scan_privacy() -> List[Finding]:
     return findings
 
 
+def _scan_network() -> List[Finding]:
+    """Network watch: one info line when there are new destinations. Reads saved data only."""
+    findings = []
+    try:
+        import time
+        from localclean.core import netwatch
+        rep = netwatch.build_report(netwatch.load_state(), [], time.time())
+        line = netwatch.summary_line(rep)
+        if line:
+            findings.append(Finding(
+                title=f"Network: {line}",
+                priority=Priority.P3,
+                note="Apps talking to places they haven't before. Visibility only.",
+                command="localclean privacy --net",
+            ))
+    except Exception:
+        pass
+    return findings
+
+
 def _scan_protect() -> List[Finding]:
     findings = []
     try:
@@ -578,6 +598,7 @@ SCANNERS = [
     ("Trash", _scan_trash),
     ("TM Snapshots", _scan_timemachine_snapshots),
     ("Privacy", _scan_privacy),
+    ("Network", _scan_network),
     ("Protect", _scan_protect),
     ("Hidden space", _scan_hidden_space),
 ]

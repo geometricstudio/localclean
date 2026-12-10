@@ -41,3 +41,7 @@ config.toml
 
 # Diagnostic dumps (list installed software — keep local)
 dumpbtm*.txt
+# Network samples (contain your IP addresses — keep local)
+nettop-sample*.txt
+lsof-sample*.txt
+idle-sample*.txt
