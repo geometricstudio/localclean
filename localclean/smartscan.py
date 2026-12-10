@@ -763,3 +763,150 @@ def execute_p1(findings: List[Finding]) -> None:
         except Exception as e:
             rprint(f"  [red]✗ Failed: {e}[/]")
         rprint()
+
+
+# ── Dashboard data feed ────────────────────────────────────────────────────
+#
+# Everything the dashboard window shows comes from one JSON document,
+# produced by `localclean smartscan --json`. Each section below is collected
+# on its own: if one fails (a missing permission, an app that isn't
+# installed), that section is left empty and the rest still arrive.
+
+def _dash_lm_models() -> list:
+    from localclean.categories.dev_tools import scan_dev_tools
+    dev_result = scan_dev_tools(quiet=True)
+    return [{"name": n, "size": s} for n, s in dev_result.lm_studio_models]
+
+
+def _dash_health() -> dict:
+    from localclean.core.health import compute_health
+    return {"score": compute_health().score}
+
+
+def _dash_agents() -> list:
+    from localclean.maintenance.agents import serialize_user_agents
+    return serialize_user_agents()
+
+
+def _dash_apps() -> list:
+    from localclean.uninstaller import list_installed_apps
+    return list_installed_apps()
+
+
+def _dash_history() -> list:
+    from localclean.core.history import read_history
+    return read_history(12)
+
+
+def _dash_privacy() -> list:
+    from localclean.categories.privacy import collect_privacy_targets
+    return [
+        {
+            "key": t.key,
+            "label": t.label,
+            "group": t.group,
+            "size_bytes": t.size_bytes,
+            "note": t.note,
+        }
+        for t in collect_privacy_targets(include_browsers=True)
+    ]
+
+
+def _dash_protect() -> list:
+    from localclean.protect import scan_threats
+    return [
+        {
+            "title": h.title,
+            "kind": h.kind,
+            "size_bytes": h.size_bytes,
+            "note": h.note,
+            "trashable": h.trashable,
+            "needs_admin": h.needs_admin,
+            "path": str(h.path) if h.path else "",
+        }
+        for h in scan_threats().hits
+    ]
+
+
+def _dash_space_hidden() -> list:
+    from localclean.categories.space import hidden_space_targets
+    return [
+        {
+            "label": f.label,
+            "size_bytes": f.size_bytes,
+            "note": f.note,
+            "key": f.key,
+        }
+        for f in hidden_space_targets()
+    ]
+
+
+def _dash_large_files() -> list:
+    from localclean.categories.large_files import scan_large_files
+    lr = scan_large_files(
+        min_size_mb=100, min_age_days=30,
+        include_volumes=False, max_hits=40,
+    )
+    return [
+        {
+            "path": str(h.path),
+            "size_bytes": h.size_bytes,
+            "age_days": h.age_days,
+        }
+        for h in lr.hits
+    ]
+
+
+def _section(collect: Callable, empty):
+    """Run one collector; a failure leaves that section empty instead of breaking the feed."""
+    try:
+        return collect()
+    except Exception:
+        return empty
+
+
+def build_dashboard_payload() -> dict:
+    """The dashboard's whole data feed, as a dict ready for json.dumps.
+
+    Nothing is printed to stdout while collecting (Rich output is sent to
+    stderr instead), so the CLI can print the JSON and nothing else.
+    """
+    import contextlib
+    import sys
+
+    with contextlib.redirect_stdout(sys.stderr):
+        findings = run_smartscan(quiet=True)
+        lm_models = _section(_dash_lm_models, [])
+        health = _section(_dash_health, {"score": 0})
+        agents = _section(_dash_agents, [])
+        apps = _section(_dash_apps, [])
+        history = _section(_dash_history, [])  # after health, which records today's score
+        privacy = _section(_dash_privacy, [])
+        protect = _section(_dash_protect, [])
+        space_hidden = _section(_dash_space_hidden, [])
+        large_files = _section(_dash_large_files, [])
+
+    return {
+        "findings": [
+            {
+                "title": f.title,
+                "priority": f.priority.value,
+                "size_bytes": f.size_bytes,
+                "command": f.command,
+                "note": f.note,
+                "auto_executable": f.auto_executable,
+            }
+            for f in findings
+            # LM Studio models get their own section (lm_models).
+            if "lm studio" not in f.title.lower()
+        ],
+        "health": health,
+        "lm_models": lm_models,
+        "agents": agents,
+        "apps": apps,
+        "large_files": large_files,
+        "history": history,
+        "privacy": privacy,
+        "protect": protect,
+        "space_hidden": space_hidden,
+    }

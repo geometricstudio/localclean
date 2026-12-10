@@ -11,6 +11,12 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+### Changed
+- The dashboard's data feed (`smartscan --json`) moved out of the CLI command into
+  `smartscan.build_dashboard_payload()`, one small function per dashboard section.
+  The JSON is unchanged; new tests cover its shape, a failing section staying
+  empty, and nothing but JSON reaching stdout.
+
 ## [0.3.0] - 2026-12-10
 
 First public release: packaging (`pyproject.toml`, `pipx install`), MIT licence,
