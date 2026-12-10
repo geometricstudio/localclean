@@ -250,3 +250,16 @@ class HealthRowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UpdatePageTests(unittest.TestCase):
+    def test_known_products_get_developer_page(self):
+        self.assertEqual(u.update_page_url("Python 3.14"), "https://www.python.org/downloads/macos/")
+        self.assertEqual(u.update_page_url("Maxon Cinema 4D 2026"), "https://www.maxon.net/en/downloads")
+
+    def test_unknown_products_get_a_search_with_name_only(self):
+        url = u.update_page_url("Some App 2.1")
+        self.assertTrue(url.startswith("https://duckduckgo.com/?q="))
+        self.assertIn("some+app+mac+download", url)
+        self.assertNotIn("2.1", url)
+

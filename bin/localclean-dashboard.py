@@ -293,6 +293,23 @@ class DashboardApi:
         r = subprocess.run(["open", "-R", str(p)], capture_output=True, text=True, timeout=10)
         return json.dumps({"success": r.returncode == 0, "error": r.stderr.strip()})
 
+    def open_update_page(self, path: str) -> str:
+        """Open the download page for an app in /Applications, in the browser.
+
+        The page works the URL out from the app's own name, so the dashboard
+        can't be used to open arbitrary links.
+        """
+        p = Path(str(path))
+        if not p.exists() or not str(p).startswith("/Applications/"):
+            return json.dumps({"success": False, "error": "Not found"})
+        from localclean.maintenance.updates import update_page_url
+        name = p.stem if p.suffix == ".app" else p.name
+        url = update_page_url(name)
+        if not url.startswith("https://"):
+            return json.dumps({"success": False, "error": "No download page"})
+        r = subprocess.run(["open", url], capture_output=True, text=True, timeout=10)
+        return json.dumps({"success": r.returncode == 0, "error": r.stderr.strip()})
+
     # ── Security updates ───────────────────────────────────────────────────
 
     def updates_status(self) -> str:

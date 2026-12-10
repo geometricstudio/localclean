@@ -418,6 +418,28 @@ def _product_name(name: str) -> str:
     return re.sub(r"\s+", " ", n).strip().lower()
 
 
+# Download pages for products that don't update themselves. Matched against
+# _product_name(); anything else falls back to a web search for the name.
+_UPDATE_PAGES = [
+    (re.compile(r"^python\b"), "https://www.python.org/downloads/macos/"),
+    (re.compile(r"\bcinema 4d\b"), "https://www.maxon.net/en/downloads"),
+]
+
+
+def update_page_url(name: str) -> str:
+    """Where to get a newer version of a product (https only).
+
+    Known products get their developer's download page; others get a web
+    search for '<name> mac download'. Only the product name is sent.
+    """
+    from urllib.parse import quote_plus
+    product = _product_name(str(name))
+    for pattern, url in _UPDATE_PAGES:
+        if pattern.search(product):
+            return url
+    return "https://duckduckgo.com/?q=" + quote_plus(f"{product or name} mac download")
+
+
 def stale_apps(apps: Iterable[Path], now: Optional[datetime] = None,
                days: int = APP_STALE_DAYS,
                root: Path = Path("/Applications")) -> List[Dict[str, object]]:

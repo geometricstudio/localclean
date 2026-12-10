@@ -138,6 +138,10 @@ class DashboardApiTests(unittest.TestCase):
         self.assertFalse(json.loads(self.api.open_uninstaller("/Applications/Safari.app"))["success"])
         self.assertFalse(json.loads(self.api.open_settings("anything"))["success"])
 
+    def test_open_update_page_refuses_odd_paths(self):
+        self.assertFalse(json.loads(self.api.open_update_page("/etc/passwd"))["success"])
+        self.assertFalse(json.loads(self.api.open_update_page("/Applications/Nope 9.app"))["success"])
+
     def test_brew_upgrade_rejects_bad_names(self):
         self.assertFalse(json.loads(self.api.brew_upgrade("zoom; rm -rf ~", "cask"))["success"])
 

@@ -800,6 +800,12 @@ function callApi(fn, args, onDone) {
 function openSettings(which) {
   callApi('open_settings', [which], function(d) { if (!d.success) showToast(d.error || 'Could not open Settings', 'error'); });
 }
+function openUpdatePage(path) {
+  callApi('open_update_page', [path], function(d) {
+    if (d.success) showToast('Opened the download page in your browser', 'success');
+    else showToast(d.error || 'Could not open the download page', 'error');
+  });
+}
 function reveal(path) {
   callApi('reveal', [path], function(d) { if (!d.success) showToast(d.error || 'Not found', 'error'); });
 }
@@ -1019,11 +1025,12 @@ function renderUpdates() {
   // 4. Older apps (info) + extra checks
   var stale = (r.stale_apps || []).filter(function(a) { return !a.superseded_by; });
   if (stale.length) {
-    html += '<details class="more"><summary>Apps not updated in over a year (' + stale.length + ') — worth checking the developer\'s site</summary>';
+    html += '<details class="more"><summary>Apps you haven\'t updated in over a year (' + stale.length + ')</summary>';
     stale.forEach(function(a) {
       html += '<div class="item"><div class="what"><b>' + esc(a.name) + '</b> <span class="muted">' + esc(a.version || '') + '</span>' +
               '<div class="why">Unchanged for ' + a.age_days + ' days</div></div>' +
-              '<button class="exec-btn" onclick="reveal(\'' + escJs(a.path) + '\')">Show in Finder</button></div>';
+              '<div style="white-space:nowrap"><button class="exec-btn p2" onclick="openUpdatePage(\'' + escJs(a.path) + '\')">Get update</button> ' +
+              '<button class="exec-btn" onclick="reveal(\'' + escJs(a.path) + '\')">Show in Finder</button></div></div>';
     });
     html += '</details>';
   }
