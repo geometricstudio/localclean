@@ -11,6 +11,11 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-10
+
+First public release: packaging (`pyproject.toml`, `pipx install`), MIT licence,
+GitHub Actions running the tests on macOS, and a safer `undo`.
+
 ### Added
 - Sleep: things you keep awake on purpose can be listed in `config.toml` under
   `[sleep] expected` (default: Live Captions; e.g. add "External drive"). They show
