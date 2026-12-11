@@ -314,19 +314,28 @@ class DashboardApi:
 
     PRIVACY_DRY_RUN = "localclean privacy"
 
-    def privacy_dry_run_in_terminal(self) -> str:
+    def privacy_dry_run_in_terminal(self, folder: Path = None, run=None) -> str:
         """Open Terminal running the privacy dry run (read-only).
 
-        Terminal can read folders macOS hides from the dashboard (Recent Items),
-        without giving the dashboard Full Disk Access. The command is fixed:
-        this can't be used to run anything else, and it never runs --execute.
+        Terminal can read folders macOS hides from the dashboard (Recent Items).
+        The command goes in a small .command file that Terminal opens, as if
+        double-clicked in Finder. Sending it with AppleScript `do script` made
+        the window act for the dashboard, with the dashboard's (smaller) access.
+        The command is fixed and never includes --execute.
         """
-        shell_cmd = f'cd "{PROJECT_DIR}" && source .venv/bin/activate && {self.PRIVACY_DRY_RUN}'
-        escaped = shell_cmd.replace("\\", "\\\\").replace('"', '\\"')
-        script = f'tell application "Terminal"\n activate\n do script "{escaped}"\nend tell'
+        run = run or subprocess.run
+        folder = folder or (Path.home() / "localclean")
+        script = folder / "privacy-dry-run.command"
         try:
-            r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=10)
-            return json.dumps({"success": r.returncode == 0, "error": r.stderr.strip()})
+            folder.mkdir(parents=True, exist_ok=True)
+            script.write_text(
+                "#!/bin/zsh\n"
+                "# Written by the localclean dashboard: dry run only, nothing is removed.\n"
+                f'cd "{PROJECT_DIR}" && source .venv/bin/activate && {self.PRIVACY_DRY_RUN}\n'
+            )
+            script.chmod(0o755)
+            r = run(["open", "-a", "Terminal", str(script)], capture_output=True, text=True, timeout=10)
+            return json.dumps({"success": r.returncode == 0, "error": (r.stderr or "").strip()})
         except Exception as e:
             return json.dumps({"success": False, "error": str(e)})
 

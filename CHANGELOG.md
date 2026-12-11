@@ -38,6 +38,10 @@ correspond to git tags (`git tag`), not to copies of files.
   same way now: `python -P -m localclean` (`localclean/launch.py`).
 
 ### Fixed
+- Privacy tab "Check in Terminal (dry run)": the Terminal window it opened had
+  the dashboard's access, not Terminal's, so Recent Items still looked hidden.
+  It now opens a small `.command` file (`~/localclean/privacy-dry-run.command`)
+  the way Finder does.
 - Privacy sweep: Saved Application State is now emptied instead of moved to
   the Trash (moving the folder itself removed it for good). Safari cookies are
   found in Safari's container (the old `~/Library/Cookies` path no longer
