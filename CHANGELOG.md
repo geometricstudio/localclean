@@ -11,6 +11,24 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+### Security
+- Dashboard: a file or app name containing `"` could break out of a button's
+  `onclick` attribute and run script with access to the dashboard's Python
+  bridge. Values placed inside `onclick` are now JS- and HTML-escaped, and
+  `esc()` also escapes `'`.
+- Dashboard `execute()` only accepts the subcommands SmartScan and the
+  dashboard's own buttons send (`clean`, `maintain`, `privacy`, …); anything
+  else, such as `undo` or `uninstall`, is refused. `--force` is added only for
+  subcommands that would otherwise prompt.
+- Dashboard path checks (`trash_files`, `reveal`, `open_update_page`,
+  `recheck_signature`, left-behind helpers) resolve `..` and symlinks and require
+  the path to be strictly inside the allowed folder. Before, `trash_files` would
+  accept `~/Documents` itself, and prefix matching let `~/DocumentsOld` or
+  `/Applications/../etc` through.
+- Maintenance commands run without a shell (`shlex.split`, no `shell=True`).
+- Privacy dry-run `.command` file quotes the project path with `shlex.quote`.
+- Dependabot now watches GitHub Actions and Python dependencies.
+
 ### Added
 - `localclean privacy --net` — read-only network watch. Three answers: new
   destinations since you last looked, the top 5 senders in the last 24 hours,
@@ -38,6 +56,15 @@ correspond to git tags (`git tag`), not to copies of files.
   same way now: `python -P -m localclean` (`localclean/launch.py`).
 
 ### Fixed
+- `maintain --execute` for command tasks (DNS flush, Quick Look, fonts,
+  Launch Services) never ran anything: a local `import subprocess` later in
+  `run_task` shadowed the module, so every command failed with
+  `UnboundLocalError`. Now runs, with a test.
+- The `login_items` maintenance task crashed with `NameError`
+  (`get_agents_summary` was never imported).
+- Removing root-owned items with the admin password dialog mangled non-ASCII
+  names (`Café` became `Caf\u00e9`), so `mv` got the wrong path. The
+  AppleScript string is now escaped the AppleScript way.
 - Privacy tab "Check in Terminal (dry run)": the Terminal window it opened had
   the dashboard's access, not Terminal's, so Recent Items still looked hidden.
   It now opens a small `.command` file (`~/localclean/privacy-dry-run.command`)

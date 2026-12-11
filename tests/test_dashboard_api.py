@@ -169,6 +169,62 @@ class DashboardApiTests(unittest.TestCase):
         self.assertFalse(json.loads(self.api.open_update_page("/etc/passwd"))["success"])
         self.assertFalse(json.loads(self.api.open_update_page("/Applications/Nope 9.app"))["success"])
 
+    def test_execute_only_runs_allowlisted_subcommands(self):
+        with patch.object(dash.subprocess, "run") as run:
+            for cmd in ("localclean undo --force", "localclean uninstall Zoom --execute",
+                        "localclean", "rm -rf ~", "localcleanx clean", "  "):
+                d = json.loads(self.api.execute(cmd))
+                self.assertFalse(d["success"], cmd)
+            run.assert_not_called()
+
+    def test_execute_adds_force_only_for_prompting_subcommands(self):
+        import subprocess as sp
+        seen = []
+
+        def run(cmd, **kw):
+            seen.append(cmd)
+            return sp.CompletedProcess(cmd, 0, "ok", "")
+        with patch.object(dash.subprocess, "run", side_effect=run):
+            self.api.execute("localclean clean --category ds_store --execute")
+            self.api.execute("localclean space")
+        self.assertIn("--force", seen[0])
+        self.assertNotIn("--force", seen[1])
+
+    def test_inside_is_strict_and_resolves_dotdot(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / "Downloads"
+            (root / "a").mkdir(parents=True)
+            (Path(d) / "DownloadsOld").mkdir()
+            self.assertTrue(dash._inside(root / "a", root))
+            self.assertFalse(dash._inside(root, root))
+            self.assertFalse(dash._inside(Path(d) / "DownloadsOld", root))
+            self.assertFalse(dash._inside(root / ".." / "DownloadsOld", root))
+
+    def test_trash_files_never_trashes_a_whole_home_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            (home / "Documents").mkdir()
+            (home / "DocumentsOld").mkdir()
+            with patch.object(dash.Path, "home", return_value=home), \
+                    patch("localclean.core.executor.execute_trash_plan") as ex:
+                d1 = json.loads(self.api.trash_files([str(home / "Documents"),
+                                                       str(home / "DocumentsOld"),
+                                                       str(home / "Documents" / ".." / "DocumentsOld")]))
+            ex.assert_not_called()
+        self.assertFalse(d1["success"])
+
+    def test_reveal_refuses_dotdot_escape(self):
+        self.assertFalse(json.loads(self.api.reveal("/Applications/../etc/passwd"))["success"])
+
+    def test_dashboard_js_escapes_quotes_in_onclick_values(self):
+        html = (ROOT / "bin" / "dashboard.html").read_text()
+        start = html.index("function esc(s)")
+        end = html.index("function findingCard")
+        block = html[start:end]
+        # escJs output is HTML-escaped, so a " in a name can't end the attribute.
+        self.assertIn("return esc(js);", block)
+        self.assertIn("&#39;", block)
+
     def test_brew_upgrade_rejects_bad_names(self):
         self.assertFalse(json.loads(self.api.brew_upgrade("zoom; rm -rf ~", "cask"))["success"])
 

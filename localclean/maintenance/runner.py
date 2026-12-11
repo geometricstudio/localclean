@@ -11,6 +11,7 @@ Key guarantees:
 
 from __future__ import annotations
 
+import shlex
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime
@@ -149,7 +150,6 @@ def run_task(
 
         # First, show current pressure
         try:
-            import subprocess
             res = subprocess.run(["memory_pressure"], capture_output=True, text=True, timeout=8)
             pressure_output = res.stdout.strip()[:1800] or "Could not read memory pressure"
         except Exception:
@@ -283,9 +283,9 @@ def run_task(
             continue
 
         try:
+            # Fixed commands from tasks.py; none needs a shell, so don't use one.
             result = subprocess.run(
-                cmd,
-                shell=True,
+                shlex.split(cmd),
                 capture_output=True,
                 text=True,
                 timeout=120,

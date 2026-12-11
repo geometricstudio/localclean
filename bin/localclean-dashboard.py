@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -23,6 +24,23 @@ LOG_FILE    = Path.home() / "localclean" / "dashboard.log"
 LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
 
 sys.path.insert(0, str(PROJECT_DIR))
+
+
+def _inside(path, *roots) -> bool:
+    """True when `path`, with symlinks and .. resolved, sits strictly inside a root.
+
+    A plain startswith() let "/Applications/../etc" or "~/Documents" itself
+    through, and "/Users/graeme2" passed a check for "/Users/graeme".
+    """
+    try:
+        p = Path(str(path)).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return False
+    for root in roots:
+        r = Path(root).expanduser().resolve()
+        if p != r and p.is_relative_to(r):
+            return True
+    return False
 
 
 def _log(msg: str) -> None:
@@ -81,20 +99,31 @@ class DashboardApi:
                 "agents": [], "apps": [], "large_files": []
             })
 
+    # Only what SmartScan findings and the dashboard's own buttons send.
+    # Anything else (undo, uninstall, ...) has its own dedicated, checked method.
+    ALLOWED_SUBCOMMANDS = frozenset({
+        "scan", "large", "memory", "clean", "maintain", "agents", "languages",
+        "devclean", "snapshots", "privacy", "protect", "space",
+    })
+    FORCE_SUBCOMMANDS = frozenset({
+        "clean", "maintain", "devclean", "languages", "agents", "privacy", "protect",
+    })
+
     def execute(self, command: str) -> str:
         """Execute a localclean CLI command. Returns JSON with success/error."""
         _log(f"execute() called: {command}")
         try:
-            if not command.strip().startswith("localclean"):
-                return json.dumps({"success": False, "error": "Only localclean commands allowed"})
+            parts = str(command).split()
+            if len(parts) < 2 or parts[0] != "localclean" or parts[1] not in self.ALLOWED_SUBCOMMANDS:
+                return json.dumps({"success": False, "error": "Command not allowed from the dashboard"})
 
             from localclean.launch import cli_command
             venv_python = PROJECT_DIR / ".venv" / "bin" / "python"
-            args = command.strip().split()[1:]  # strip 'localclean' prefix
+            args = parts[1:]  # strip 'localclean' prefix
 
-            # Add --force to clean/maintain/devclean/languages commands so the
-            # GUI confirmation replaces the TTY prompt (no TTY in subprocess)
-            if any(cmd in args for cmd in ["clean", "maintain", "devclean", "languages", "agents", "privacy", "protect"]):
+            # Add --force to commands that would otherwise ask on a TTY, so the
+            # GUI confirmation replaces the prompt (no TTY in subprocess)
+            if args[0] in self.FORCE_SUBCOMMANDS:
                 if "--force" not in args and "-f" not in args:
                     args.append("--force")
 
@@ -288,7 +317,7 @@ class DashboardApi:
     def reveal(self, path: str) -> str:
         """Show an app or folder in Finder (Applications or home only)."""
         p = Path(str(path))
-        if not p.exists() or not str(p).startswith(("/Applications/", str(Path.home()))):
+        if not p.exists() or not _inside(p, "/Applications", Path.home()):
             return json.dumps({"success": False, "error": "Not found"})
         r = subprocess.run(["open", "-R", str(p)], capture_output=True, text=True, timeout=10)
         return json.dumps({"success": r.returncode == 0, "error": r.stderr.strip()})
@@ -300,7 +329,7 @@ class DashboardApi:
         can't be used to open arbitrary links.
         """
         p = Path(str(path))
-        if not p.exists() or not str(p).startswith("/Applications/"):
+        if not p.exists() or not _inside(p, "/Applications"):
             return json.dumps({"success": False, "error": "Not found"})
         from localclean.maintenance.updates import update_page_url
         name = p.stem if p.suffix == ".app" else p.name
@@ -331,7 +360,7 @@ class DashboardApi:
             script.write_text(
                 "#!/bin/zsh\n"
                 "# Written by the localclean dashboard: dry run only, nothing is removed.\n"
-                f'cd "{PROJECT_DIR}" && source .venv/bin/activate && {self.PRIVACY_DRY_RUN}\n'
+                f'cd {shlex.quote(str(PROJECT_DIR))} && source .venv/bin/activate && {self.PRIVACY_DRY_RUN}\n'
             )
             script.chmod(0o755)
             r = run(["open", "-a", "Terminal", str(script)], capture_output=True, text=True, timeout=10)
@@ -378,7 +407,7 @@ class DashboardApi:
     def recheck_signature(self, path: str) -> str:
         """Re-verify one app's signature (after a reinstall) and refresh the cache."""
         p = Path(str(path))
-        if not str(p).startswith(("/Applications/", str(Path.home()))) or p.suffix != ".app":
+        if not _inside(p, "/Applications", Path.home()) or p.suffix != ".app":
             return json.dumps({"cached": False, "error": "Not an app in Applications"})
         try:
             from localclean.maintenance.updates import recheck_signature
@@ -446,7 +475,7 @@ class DashboardApi:
                 if rep.group_name(h) != str(app_group):
                     continue
                 p = Path(real_path(h.url))
-                if p.suffix == ".plist" and str(p).startswith(self._HELPER_DIRS) and p.exists():
+                if p.suffix == ".plist" and _inside(p, *self._HELPER_DIRS) and p.exists():
                     paths.append((p, h.name))
             if not paths:
                 return json.dumps({"success": False, "error": "Nothing left behind to remove"})
@@ -530,23 +559,15 @@ class DashboardApi:
         try:
             if not isinstance(paths, list) or not paths:
                 return json.dumps({"success": False, "error": "No files selected"})
-            home = str(Path.home())
-            allowed_prefix = (
-                str(Path.home() / "Downloads"),
-                str(Path.home() / "Desktop"),
-                str(Path.home() / "Documents"),
-                str(Path.home() / "Movies"),
-                str(Path.home() / "Pictures"),
-                str(Path.home() / "Music"),
-            )
+            # Strictly inside these folders: never the folder itself, and
+            # no "~/DownloadsOld" sneaking past a prefix match.
+            allowed = [Path.home() / n for n in
+                       ("Downloads", "Desktop", "Documents", "Movies", "Pictures", "Music")]
             from localclean.core.executor import TrashItem, execute_trash_plan
             items = []
             for raw in paths:
                 p = Path(str(raw)).expanduser().resolve()
-                s = str(p)
-                if not s.startswith(home):
-                    continue
-                if not s.startswith(allowed_prefix):
+                if not _inside(p, *allowed):
                     continue
                 if not p.exists():
                     continue

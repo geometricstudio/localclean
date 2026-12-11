@@ -277,7 +277,11 @@ def _admin_trash(paths: List[Path]) -> Tuple[bool, str]:
     if not parts:
         return True, "nothing"
     shell = " ; ".join(parts)
-    osa = f"do shell script {json.dumps(shell)} with administrator privileges"
+    # AppleScript string literal: only \ and " need escaping. json.dumps()
+    # turned non-ASCII names ("Café Helper.plist") into \u00e9, which
+    # AppleScript doesn't understand, so mv was handed the wrong path.
+    literal = '"' + shell.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    osa = f"do shell script {literal} with administrator privileges"
     try:
         r = subprocess.run(
             ["osascript", "-e", osa],

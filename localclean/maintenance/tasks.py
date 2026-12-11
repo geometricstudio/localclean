@@ -17,6 +17,13 @@ from enum import Enum
 from typing import Callable, List, Optional
 
 
+def _agents_summary() -> str:
+    # Imported when run: get_agents_summary was never imported here, so the
+    # "login_items" task crashed with NameError.
+    from localclean.maintenance.agents import get_agents_summary
+    return get_agents_summary()
+
+
 class Safety(str, Enum):
     SAFE = "safe"           # No sudo, low risk, reversible
     NEEDS_SUDO = "sudo"     # Requires sudo, still considered safe when explained
@@ -226,7 +233,7 @@ TASKS: List[MaintenanceTask] = [
         description="Inspect and optionally disable your user LaunchAgents (~Library/LaunchAgents).",
         why_useful="Many apps install persistent background processes here. Disabling unused ones is one of the best 'feels faster' improvements.",
         safety=Safety.MODERATE,
-        run_func=lambda dry_run: get_agents_summary(),
+        run_func=lambda dry_run: _agents_summary(),
         estimated_impact="Can dramatically reduce background CPU / battery / memory use.",
         requires_confirmation=True,
     ),
@@ -236,7 +243,7 @@ TASKS: List[MaintenanceTask] = [
         description="List items that automatically open when you log in (best effort on modern macOS).",
         why_useful="Often the real cause of slow boot and constant background activity.",
         safety=Safety.SAFE,
-        run_func=lambda dry_run: "\n".join(get_agents_summary().splitlines()[-10:]) or "See full agents output",
+        run_func=lambda dry_run: "\n".join(_agents_summary().splitlines()[-10:]) or "See full agents output",
         estimated_impact="Diagnostic + guidance for manual removal in System Settings.",
     ),
     # === Very high value: App Uninstaller ===

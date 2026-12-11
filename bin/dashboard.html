@@ -1254,11 +1254,18 @@ function openUninstaller(path) {
 }
 
 function esc(s) {
-  return (s || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 
+// For a value inside a JS string literal inside an HTML attribute, e.g.
+// onclick="reveal('VALUE')". JS-escape first, then HTML-escape: the browser
+// decodes the attribute before running it, so a bare " in a file or app name
+// would otherwise end the attribute and let the name inject its own handler.
 function escJs(s) {
-  return (s || '').replace(/\\/g,'\\\\').replace(/'/g,"\\'");
+  var js = String(s == null ? '' : s).replace(/\\/g,'\\\\').replace(/'/g,"\\'")
+    .replace(/\n/g,'\\n').replace(/\r/g,'\\r').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
+  return esc(js);
 }
 
 function findingCard(f, cls, idx) {
