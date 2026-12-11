@@ -42,3 +42,18 @@ version = { attr = "localclean.__version__" }
 
 [tool.setuptools.packages.find]
 include = ["localclean*"]
+
+# Lint: only rules that catch real bugs or risky code, so a red CI always means
+# something. Run locally with: ruff check localclean bin tests
+[tool.ruff.lint]
+select = [
+    "E9",    # syntax errors
+    "F63",   # broken comparisons (e.g. `is` with a literal)
+    "F7",    # misplaced return/yield/break
+    "F82",   # undefined names — the login_items NameError
+    "S602",  # subprocess with shell=True
+    "S307",  # eval()
+    "S506",  # unsafe yaml.load
+    "B006",  # mutable default arguments
+    "PLE",   # pylint errors
+]

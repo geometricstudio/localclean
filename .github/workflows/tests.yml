@@ -18,12 +18,16 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: |
             3.11
             3.13
+      - name: Lint (bugs and risky code only; rules in pyproject.toml)
+        run: |
+          python3.13 -m pip install --quiet "ruff==0.16.9"
+          python3.13 -m ruff check localclean bin tests
       - name: Tests on Python 3.11 (oldest supported) and 3.13
         run: |
           for v in 3.11 3.13; do
