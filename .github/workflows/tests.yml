@@ -9,6 +9,11 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+# The tests only read the code. A workflow token that can't write limits the
+# damage if a step or an action were ever compromised.
+permissions:
+  contents: read
+
 jobs:
   test:
     # localclean is macOS-only, so the tests run on a real Mac runner.

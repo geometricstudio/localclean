@@ -28,6 +28,8 @@ correspond to git tags (`git tag`), not to copies of files.
 - Maintenance commands run without a shell (`shlex.split`, no `shell=True`).
 - Privacy dry-run `.command` file quotes the project path with `shlex.quote`.
 - Dependabot now watches GitHub Actions and Python dependencies.
+- `SECURITY.md`: how to report a security problem privately. The CI workflow's
+  token is now read-only (`permissions: contents: read`).
 
 ### Added
 - `localclean privacy --net` — read-only network watch. Three answers: new
