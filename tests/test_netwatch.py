@@ -59,6 +59,7 @@ class FakeMac:
         self.lsof = LSOF
         self.idle_s = 1.0
         self.nettop_rc = 0
+        self.ages = {}            # pid → seconds since start; others are a day old
         self.calls = []
 
     def run(self, cmd, **kwargs):
@@ -70,6 +71,13 @@ class FakeMac:
             return subprocess.CompletedProcess(cmd, 0, self.lsof, "")
         if tool == "ioreg":
             return subprocess.CompletedProcess(cmd, 0, IOREG_IDLE.format(ns=int(self.idle_s * 1e9)), "")
+        if tool == "ps":
+            pids = {int(l.split(",")[0].rpartition(".")[2]) for l in self.nettop.splitlines()[1:] if l}
+            lines = []
+            for pid in sorted(pids):
+                age = self.ages.get(pid, 86400 + 5)
+                lines.append(f"{pid:>6} {age // 86400}-{age % 86400 // 3600:02d}:{age % 3600 // 60:02d}:{age % 60:02d}")
+            return subprocess.CompletedProcess(cmd, 0, "\n".join(lines) + "\n", "")
         raise AssertionError(cmd)
 
 
@@ -109,6 +117,13 @@ class ParseTests(unittest.TestCase):
         self.assertIsNone(nw.public_ip("[::1]"))
         self.assertIsNone(nw.public_ip("*"))
         self.assertEqual(nw.public_ip("::ffff:93.184.216.34"), "93.184.216.34")
+
+    def test_etime(self):
+        self.assertEqual(nw.parse_etime("03:04"), 184)
+        self.assertEqual(nw.parse_etime("02:03:04"), 7384)
+        self.assertEqual(nw.parse_etime("1-02:03:04"), 93784)
+        self.assertIsNone(nw.parse_etime("x"))
+        self.assertEqual(nw.parse_ps_ages("  555 00:30\n 1 12-01:00:00\n"), {555: 30, 1: 12 * 86400 + 3600})
 
     def test_idle(self):
         self.assertAlmostEqual(nw.parse_idle_seconds(IOREG_IDLE.format(ns=141178166)), 0.141178166)
@@ -173,14 +188,63 @@ class SampleTests(unittest.TestCase):
         self.mac.nettop = NETTOP_J.replace("Claude Helper.16617,1142546,2851047",
                                            "Claude Helper.16617,1142646,2852047")
         self.mac.nettop += "newapp.555,10,20,\n"          # started since the last sample
-        self.mac.nettop = self.mac.nettop.replace("launchd.1,0,0", "launchd.2,5,5")  # pid changed
+        self.mac.ages[555] = 60
+        self.mac.nettop += "oldapp.777,5000,9000,\n"      # running for a day, first time listed
         self.sample()
         row = nw.read_history(self.folder)[-1]
         self.assertEqual(row["interval_s"], 900)
         self.assertEqual(row["apps"]["Claude"], [100, 1000])   # full name from lsof, helper → app
         self.assertEqual(row["apps"]["newapp"], [10, 20])
-        self.assertEqual(row["apps"]["launchd"], [5, 5])
+        self.assertNotIn("oldapp", row["apps"])                  # its old total is not new traffic
         self.assertNotIn("Creative Cloud", row["apps"])          # no change, not listed
+
+    def test_app_missing_from_one_sample_is_not_counted_twice(self):
+        # The real bug: Grammarly 'sent' 76.4 MB at 10:48, was missing at 11:04,
+        # and 'sent' the same 76.4 MB again at 11:19.
+        grammarly = "Grammarly Deskt.90243,15000000,76400000,\n"
+        self.mac.nettop = NETTOP_J + grammarly
+        self.sample()
+        self.clock.t += 15 * 60
+        self.mac.nettop = NETTOP_J                              # left out of this sample
+        self.sample()
+        self.clock.t += 15 * 60
+        self.mac.nettop = NETTOP_J + "Grammarly Deskt.90243,15000100,76400500,\n"
+        self.sample()
+        rows = nw.read_history(self.folder)
+        self.assertNotIn("Grammarly Deskt", rows[-2]["apps"])
+        self.assertEqual(rows[-1]["apps"]["Grammarly Deskt"], [100, 500])
+
+    def test_totals_going_down_are_not_counted_as_traffic(self):
+        self.sample()
+        self.clock.t += 15 * 60
+        self.mac.nettop = NETTOP_J.replace("Claude Helper.16617,1142546,2851047", "Claude Helper.16617,10,20")
+        self.sample()
+        self.assertNotIn("Claude", nw.read_history(self.folder)[-1]["apps"])
+
+    def test_reused_pid_counts_from_zero(self):
+        self.sample()
+        self.clock.t += 15 * 60
+        self.mac.nettop = NETTOP_J.replace("Claude Helper.16617,1142546,2851047", "Claude Helper.16617,10,20")
+        self.mac.ages[16617] = 30                               # a new process got the same pid
+        self.sample()
+        self.assertEqual(nw.read_history(self.folder)[-1]["apps"]["Claude"], [10, 20])
+
+    def test_only_real_network_interfaces(self):
+        self.sample()
+        nettop = next(c for c in self.mac.calls if c.endswith("nettop"))
+        self.assertTrue(nettop)
+        self.assertIn("external", nw.NETTOP)
+        self.assertEqual(nw.NETTOP[nw.NETTOP.index("-t") + 1], "external")
+
+    def test_old_data_is_discarded_once(self):
+        nw.save_state({"started": 1.0, "last": {"t": self.clock.t - 3600, "procs": {"1": [0, 0]}},
+                       "seen": {"App": {"x.com": 2.0}}}, self.folder)
+        (self.folder / "net-history.jsonl").write_text('{"ts": "2026-12-10T12:00:00", "apps": {"X": [1, 999]}}\n')
+        self.sample()
+        state = nw.load_state(self.folder)
+        self.assertEqual(state["version"], nw.DATA_VERSION)
+        self.assertEqual(state["seen"]["App"], {"x.com": 2.0})  # destinations kept
+        self.assertEqual(nw.read_history(self.folder), [])       # wrong traffic gone, counting restarts
 
     def test_new_destinations_only_after_the_learning_day(self):
         self.sample()
@@ -279,7 +343,7 @@ class ReportTests(unittest.TestCase):
             folder = Path(tmp)
             now = nw.BASELINE_S + 100
             # last sample just taken, so look() doesn't run any commands
-            nw.save_state({"started": 0, "last": {"t": now, "procs": {}},
+            nw.save_state({"version": nw.DATA_VERSION, "started": 0, "last": {"t": now, "procs": {}},
                            "seen": {"App": {"x.com": now - 50}}}, folder)
             rep, error = nw.look(now=now, folder=folder)
             self.assertEqual(error, "")

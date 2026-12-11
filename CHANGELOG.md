@@ -38,6 +38,13 @@ correspond to git tags (`git tag`), not to copies of files.
   same way now: `python -P -m localclean` (`localclean/launch.py`).
 
 ### Fixed
+- Network watch overstated traffic (Grammarly "sent 1.9 GB"). An app that
+  `nettop` left out of one sample had its whole running total counted again
+  when it came back, and traffic between apps on the same Mac (127.0.0.1)
+  counted as internet traffic. Last totals are now kept for every process,
+  a process is only counted from zero if `ps` shows it started since the
+  previous sample, and `nettop -t external` skips the loopback interface.
+  History recorded before the fix is discarded once; seen destinations are kept.
 - Starting localclean from your home folder could pick up `~/localclean` (the
   reports folder) instead of the real package; `-P` stops Python looking in the
   current folder first. A test reproduces this.

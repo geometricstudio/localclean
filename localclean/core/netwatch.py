@@ -50,13 +50,18 @@ BASELINE_S = 24 * 3600          # first day: learn what's normal, report nothing
 DAY_S = 24 * 3600
 IDLE_SEND_MIN_BYTES = 1024 ** 2  # "sending while idle" = over 1 MB in an idle window
 MAX_GAP_S = 2 * 3600            # a longer gap means the Mac slept; no idle judgement
+FORGET_PID_S = 2 * DAY_S        # counters of a process missing this long are dropped
+DATA_VERSION = 2                # 2: fixed double counting; older history is discarded
 KEEP_S = 7 * DAY_S              # history kept for a week
 TOP_N = 5
 DNS_FOUND_TTL_S = 7 * DAY_S
 DNS_MISS_TTL_S = DAY_S
 DNS_WAIT_S = 3.0
 
-NETTOP = ["/usr/bin/nettop", "-P", "-L", "1", "-J", "bytes_in,bytes_out"]
+# -t external: real network interfaces only. Without it, apps talking to each other
+# on this Mac (Grammarly ↔ app_inkwell over 127.0.0.1) were counted as internet traffic.
+NETTOP = ["/usr/bin/nettop", "-P", "-L", "1", "-t", "external", "-J", "bytes_in,bytes_out"]
+PS = ["/bin/ps", "-axo", "pid=,etime="]
 LSOF = ["/usr/sbin/lsof", "+c", "0", "-i", "-n", "-P"]
 IOREG = ["/usr/sbin/ioreg", "-c", "IOHIDSystem"]
 
@@ -156,6 +161,36 @@ def parse_idle_seconds(text: str) -> Optional[float]:
     """Seconds since the last keyboard/mouse input, from `ioreg -c IOHIDSystem`."""
     m = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', text)
     return int(m.group(1)) / 1e9 if m else None
+
+
+def parse_etime(value: str) -> Optional[int]:
+    """`ps -o etime` → seconds: '03:04', '02:03:04', '1-02:03:04'."""
+    value = value.strip()
+    days = 0
+    if "-" in value:
+        d, _, value = value.partition("-")
+        if not d.isdigit():
+            return None
+        days = int(d)
+    parts = value.split(":")
+    if not 2 <= len(parts) <= 3 or not all(p.isdigit() for p in parts):
+        return None
+    secs = 0
+    for p in parts:
+        secs = secs * 60 + int(p)
+    return days * 86400 + secs
+
+
+def parse_ps_ages(text: str) -> Dict[int, int]:
+    """pid → seconds since the process started, from `ps -axo pid=,etime=`."""
+    ages: Dict[int, int] = {}
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit():
+            age = parse_etime(parts[1])
+            if age is not None:
+                ages[int(parts[0])] = age
+    return ages
 
 
 def app_label(name: str) -> str:
@@ -269,6 +304,13 @@ def read_history(folder: Optional[Path] = None, since: float = 0.0) -> List[dict
     return rows
 
 
+def clear_history(folder: Optional[Path] = None) -> None:
+    try:
+        ((folder or reports_dir()) / "net-history.jsonl").write_text("")
+    except OSError:
+        pass
+
+
 def append_history(row: dict, now: float, folder: Optional[Path] = None) -> None:
     """Append one row; once the file passes ~10 days of rows, keep only the last week."""
     p = (folder or reports_dir()) / "net-history.jsonl"
@@ -310,6 +352,10 @@ def take_sample(state: dict, run: Callable = subprocess.run,
         idle = parse_idle_seconds(_run(IOREG, run, timeout=10))
     except NetSampleError:
         idle = None
+    try:
+        ages = parse_ps_ages(_run(PS, run, timeout=10))
+    except NetSampleError:
+        ages = {}  # unknown start times: new processes are only counted from the next sample
 
     def label(pid: int, short: str = "") -> str:
         return app_label(names.get(pid) or short or f"pid {pid}")
@@ -317,18 +363,28 @@ def take_sample(state: dict, run: Callable = subprocess.run,
     started = state.setdefault("started", t)
 
     # Traffic since the last sample, per app.
+    # nettop gives totals since each process started, and sometimes leaves a
+    # process out of a sample. So the last totals of every process are kept
+    # (not just those in the previous sample), and a process is only counted
+    # from zero when it really started since the previous sample. Anything
+    # else that can't be explained (first sighting of an old process, totals
+    # going down) is counted from here on, never all at once.
     row = None
     prev = state.get("last") or {}
+    known: Dict[str, list] = {k: list(v) for k, v in (prev.get("procs") or {}).items()}
     if prev.get("t"):
         interval = t - prev["t"]
-        prev_procs = prev.get("procs", {})
         apps: Dict[str, List[int]] = {}
         for pid, (short, b_in, b_out) in procs.items():
-            p = prev_procs.get(str(pid))
-            if p and b_in >= p[0] and b_out >= p[1]:
-                d_in, d_out = b_in - p[0], b_out - p[1]
-            else:  # started since the last sample (or its counters reset)
+            k = known.get(str(pid))
+            age = ages.get(pid)
+            restarted = age is not None and age < interval
+            if restarted:
                 d_in, d_out = b_in, b_out
+            elif k and b_in >= k[0] and b_out >= k[1]:
+                d_in, d_out = b_in - k[0], b_out - k[1]
+            else:
+                d_in, d_out = 0, 0
             if d_in or d_out:
                 tot = apps.setdefault(label(pid, short), [0, 0])
                 tot[0] += d_in
@@ -339,7 +395,12 @@ def take_sample(state: dict, run: Callable = subprocess.run,
             "idle": bool(idle is not None and interval <= MAX_GAP_S and idle >= interval),
             "apps": apps,
         }
-    state["last"] = {"t": t, "procs": {str(pid): [i, o] for pid, (_, i, o) in procs.items()}}
+    for pid, (_, i, o) in procs.items():
+        known[str(pid)] = [i, o, t]
+    state["last"] = {"t": t, "procs": {
+        pid: v for pid, v in known.items()
+        if t - (v[2] if len(v) > 2 else prev.get("t", t)) <= FORGET_PID_S
+    }}
 
     # Destinations: reverse DNS (cached), grouped by domain.
     cache = state.setdefault("dns", {})
@@ -374,6 +435,10 @@ def maybe_sample(force: bool = False, run: Callable = subprocess.run,
     """Take a sample if the last one is 15+ minutes old (or force). Never raises."""
     try:
         state = load_state(folder)
+        if state and state.get("version", 1) < DATA_VERSION:
+            clear_history(folder)
+            state.pop("last", None)   # next sample starts the counters again
+        state["version"] = DATA_VERSION
         last_t = (state.get("last") or {}).get("t", 0)
         if not force and now() - last_t < SAMPLE_EVERY_S:
             return SampleResult(taken=False)
