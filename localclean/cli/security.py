@@ -47,7 +47,7 @@ def privacy(
     ),
 ):
     """
-    Privacy sweep — recents, saved windows, Quick Look thumbs, clipboard.
+    Privacy sweep — Recent Items lists, saved window state, clipboard.
 
     Default is the SAFE group only. Add --browsers to clear cookies/history
     (you will be signed out of websites). Dry-run until --execute.
@@ -64,6 +64,7 @@ def privacy(
     from localclean.core.machine import human_bytes
 
     targets = collect_privacy_targets(include_browsers=True)
+    open_browsers = {t.key for t in targets if t.running}
     shown = [t for t in targets if t.group == "safe" or browsers]
 
     console.print(Panel.fit(
@@ -95,9 +96,15 @@ def privacy(
     plan = build_privacy_plan(
         include_browsers=browsers,
         excludes=_app_config(ctx).global_excludes,
+        running=open_browsers,
     )
+    skipped = [t.label for t in shown if t.running or t.blocked]
+    if skipped:
+        rprint(f"[yellow]Skipped (open or not accessible): {', '.join(skipped)}[/]")
     if plan:
         execute_trash_plan(plan, dry_run=False, task_name="privacy", force=True)
+    else:
+        rprint("[dim]Nothing to move to the Trash.[/]")
     clip = clear_clipboard()
     rprint(f"[green]{clip}[/]")
 

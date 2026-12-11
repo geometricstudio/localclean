@@ -310,6 +310,26 @@ class DashboardApi:
         r = subprocess.run(["open", url], capture_output=True, text=True, timeout=10)
         return json.dumps({"success": r.returncode == 0, "error": r.stderr.strip()})
 
+    # ── Privacy sweep dry run in Terminal ──────────────────────────────────
+
+    PRIVACY_DRY_RUN = "localclean privacy"
+
+    def privacy_dry_run_in_terminal(self) -> str:
+        """Open Terminal running the privacy dry run (read-only).
+
+        Terminal can read folders macOS hides from the dashboard (Recent Items),
+        without giving the dashboard Full Disk Access. The command is fixed:
+        this can't be used to run anything else, and it never runs --execute.
+        """
+        shell_cmd = f'cd "{PROJECT_DIR}" && source .venv/bin/activate && {self.PRIVACY_DRY_RUN}'
+        escaped = shell_cmd.replace("\\", "\\\\").replace('"', '\\"')
+        script = f'tell application "Terminal"\n activate\n do script "{escaped}"\nend tell'
+        try:
+            r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=10)
+            return json.dumps({"success": r.returncode == 0, "error": r.stderr.strip()})
+        except Exception as e:
+            return json.dumps({"success": False, "error": str(e)})
+
     # ── Network watch (Privacy tab) ────────────────────────────────────────
 
     def network_report(self) -> str:

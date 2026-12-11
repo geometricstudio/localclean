@@ -624,10 +624,11 @@ function renderPrivacy() {
   var items = currentData.privacy || [];
   var html = '<div class="main">';
   html += networkSection();
-  html += '<div class="hint">Safe group: recents, saved windows, Quick Look, clipboard. Browser group signs you out of websites. Mailboxes and Photos are never touched.</div>';
+  html += '<div class="hint">Safe group: Recent Items lists, saved window state, clipboard. Browser group signs you out of websites; a browser that is open is skipped. Mailboxes and Photos are never touched.</div>';
   html += '<div class="toolbar">';
   html += '<button class="exec-btn p2" onclick="runPrivacy(false)">Sweep safe group</button>';
   html += '<button class="exec-btn p1" onclick="runPrivacy(true)">Sweep safe + browsers (sign-out)</button>';
+  html += '<button class="exec-btn" onclick="privacyDryRunInTerminal()" title="Shows what would be cleared, including items macOS hides from the dashboard. Nothing is removed.">Check in Terminal (dry run)</button>';
   html += '</div>';
   html += '<div class="finding"><table class="row-table"><tr><th>Group</th><th>Item</th><th>Size</th><th>Note</th></tr>';
   for (var i = 0; i < items.length; i++) {
@@ -639,8 +640,15 @@ function renderPrivacy() {
   setContent(html);
 }
 
+function privacyDryRunInTerminal() {
+  callApi('privacy_dry_run_in_terminal', [], function(d) {
+    if (d.success) showToast('Opened Terminal — dry run only, nothing removed', 'success');
+    else showToast(d.error || 'Could not open Terminal', 'error');
+  });
+}
+
 function runPrivacy(browsers) {
-  var title = browsers ? 'Clear recents and browser cookies/history?' : 'Clear recents, saved windows, Quick Look, clipboard?';
+  var title = browsers ? 'Clear recents and browser cookies/history?' : 'Clear Recent Items, saved window state and clipboard?';
   pendingAction = function() {
     var cmd = browsers ? 'localclean privacy --browsers --execute --force' : 'localclean privacy --execute --force';
     showToast('Privacy sweep…', 'info');

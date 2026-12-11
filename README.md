@@ -169,7 +169,7 @@ localclean memory                 # Swap/compressor + per-app RAM advisor (16 GB
 localclean large                  # Large & old files (home folders; --volumes for USB)
 localclean smooth                 # Safe, explicit actions for perceived smoothness
 localclean agents                 # Launch Agents + Background Items
-localclean privacy                # Recents, saved windows, Quick Look, clipboard
+localclean privacy                # Recent Items, saved window state, clipboard
 localclean privacy --browsers     # Also cookies/history (signs you out)
 localclean privacy --net          # Which apps talk to the internet (read-only)
 localclean protect                # Local PUA leftovers + XProtect status (not cloud AV)

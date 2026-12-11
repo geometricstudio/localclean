@@ -38,6 +38,15 @@ correspond to git tags (`git tag`), not to copies of files.
   same way now: `python -P -m localclean` (`localclean/launch.py`).
 
 ### Fixed
+- Privacy sweep: Saved Application State is now emptied instead of moved to
+  the Trash (moving the folder itself removed it for good). Safari cookies are
+  found in Safari's container (the old `~/Library/Cookies` path no longer
+  exists, so Safari was never signed out); Chromium browsers check both cookie
+  locations. An open browser is skipped with "close it first". A folder macOS
+  won't let the dashboard read now says so instead of silently disappearing,
+  and the Privacy tab has a "Check in Terminal (dry run)" button for it (no
+  Full Disk Access needed; the button can only run `localclean privacy`).
+  The Quick Look row is gone: macOS 27 has no thumbnail cache there.
 - Network watch overstated traffic (Grammarly "sent 1.9 GB"). An app that
   `nettop` left out of one sample had its whole running total counted again
   when it came back, and traffic between apps on the same Mac (127.0.0.1)

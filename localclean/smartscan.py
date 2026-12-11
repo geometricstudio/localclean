@@ -518,7 +518,7 @@ def _scan_privacy() -> List[Finding]:
                 title="Privacy sweep (safe group)",
                 priority=Priority.P2,
                 size_bytes=total,
-                note="Recents, saved windows, Quick Look thumbs. Not browser logouts.",
+                note="Recent Items lists and saved window state. Not browser logouts.",
                 command="localclean privacy --execute",
             ))
     except Exception:

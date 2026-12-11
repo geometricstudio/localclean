@@ -122,6 +122,22 @@ class DashboardApiTests(unittest.TestCase):
     def setUp(self):
         self.api = dash.DashboardApi()
 
+    def test_privacy_dry_run_in_terminal_only_ever_runs_the_dry_run(self):
+        calls = []
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            import subprocess as sp
+            return sp.CompletedProcess(cmd, 0, "", "")
+        with patch.object(dash.subprocess, "run", run):
+            d = json.loads(self.api.privacy_dry_run_in_terminal())
+        self.assertTrue(d["success"])
+        (cmd,) = calls
+        self.assertEqual(cmd[:2], ["osascript", "-e"])
+        self.assertIn("localclean privacy", cmd[2])
+        self.assertNotIn("--execute", cmd[2])
+        self.assertIn('tell application "Terminal"', cmd[2])
+
     def test_network_report_is_json_and_counts_as_looked(self):
         from localclean.core import netwatch
         rep = netwatch.NetReport(watching_since=1.0, learning_until=None, last_sample=2.0,
