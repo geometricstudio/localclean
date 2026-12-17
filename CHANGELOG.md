@@ -11,6 +11,27 @@ correspond to git tags (`git tag`), not to copies of files.
 
 ## [Unreleased]
 
+### Safer removal (macOS 27.3 review, batch 1)
+- Removing system items with the password dialog: two files with the same name
+  (e.g. one plist in both LaunchAgents and LaunchDaemons) got the same Trash
+  name, so the second replaced the first for good. Each item now gets its own
+  name, and nothing in the Trash is ever replaced.
+- Those removals are now saved in the same report as the rest of the cleanup, so
+  `undo` finds them. macOS won't let `undo` write to system folders, so it
+  prints the exact command to put each one back.
+- "Moved" is now checked on disk, item by item. Before, only the last item's
+  result counted, so a failed move could be reported as done.
+- A background helper is called "left behind" only when its program is certainly
+  gone. A folder localclean can't read, or a disk that isn't connected, used to
+  count as gone (new `core/paths.py`).
+- `protect` no longer offers to remove a working LaunchAgent that starts its
+  program by name only (`python3`) or from a folder localclean can't read.
+- Uninstall matches whole names only. "Arc" used to pick up "Archive Photos" and
+  any agent whose text contained "search". It now goes by bundle ID, exact app
+  name, or an agent that starts the app's own files, so it can find fewer
+  leftovers than before. The preview lists every item, not just the first 20.
+- Report file names no longer use an app's name unfiltered (it could contain `/`).
+
 ### Security
 - Dashboard: a file or app name containing `"` could break out of a button's
   `onclick` attribute and run script with access to the dashboard's Python

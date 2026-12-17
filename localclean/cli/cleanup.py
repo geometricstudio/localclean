@@ -910,6 +910,13 @@ def undo(
             restore.restore_one(c)
             rprint(f"  [green]✓[/] Restored: {c.original_path}")
             restored += 1
+        except PermissionError:
+            import shlex
+            from rich.markup import escape
+            cmd = f"sudo mv -n {shlex.quote(str(c.trash_path))} {shlex.quote(str(c.original_path))}"
+            rprint(f"  [yellow]![/] Needs your password: {escape(str(c.original_path))}. To put it back, run:\n"
+                   f"      {escape(cmd)}")
+            errors.append(str(c.original_path))
         except Exception as e:
             rprint(f"  [red]✗[/] Failed: {c.original_path} — {e}")
             errors.append(str(c.original_path))

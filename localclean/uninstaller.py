@@ -23,12 +23,15 @@ from pathlib import Path
 from typing import Iterable, List, Optional, Set
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
 from localclean.core.executor import TrashItem, execute_trash_plan, human_size
 
 console = Console()
+
+_SYSTEM_LIBRARY = Path("/Library")
 
 
 @dataclass
@@ -110,40 +113,98 @@ def get_app_info(identifier: str) -> Optional[AppInfo]:
     )
 
 
-def _find_matching_paths(base: Path, patterns: List[str]) -> Set[Path]:
-    """Find directories and files matching any of the patterns under base.
-    Gracefully handles permission errors (common on modern macOS for some Library folders).
+# Program names many unrelated apps share; they say nothing about whose file it is.
+_SHARED_NAMES = {"app", "applet", "application", "electron", "helper", "java", "launcher", "main", "node", "python"}
+_FILE_SUFFIXES = (".plist", ".log", ".savedstate", ".binarycookies")
+
+
+class _Matcher:
+    """Decides whether a file or folder belongs to one app.
+
+    Whole names only. The old "*name*" search made uninstalling "Arc" pick up
+    "Archive Photos" and any agent whose text contained "search".
+    - Bundle ID (com.company.app): anywhere in a name, at a word boundary, so
+      com.company.app.helper matches and com.company.apple doesn't.
+    - App or program name: the file must have exactly that name. One level
+      down it also has to sit in the app's vendor folder (Adobe/Photoshop).
+    - App already deleted, so only a name is known: also one part of a
+      reversed-domain name, with or without a version (com.macpaw.CleanMyMac5).
     """
-    matches: Set[Path] = set()
-    if not base.exists():
-        return matches
 
+    def __init__(self, info: AppInfo):
+        bid = (info.bundle_id or "").strip()
+        self.app_path = info.path
+        self.bundle_id = bid if re.fullmatch(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+", bid) else ""
+        self.names = {n.strip().lower() for n in (info.name, info.executable) if n and n.strip()} - _SHARED_NAMES
+        self._bid = (re.compile(rf"(?<![a-z0-9]){re.escape(self.bundle_id.lower())}(?![a-z0-9])")
+                     if self.bundle_id else None)
+        self._part = None
+        if not self.bundle_id and self.names:
+            alts = "|".join(re.escape(n) for n in sorted(self.names))
+            self._part = re.compile(rf"\.(?:{alts})\d*(?:\.|$)")
+        self._vendor_words = {w for w in re.split(r"[^a-z0-9]+", f"{self.bundle_id} {info.name or ''}".lower())
+                              if len(w) >= 4 and w not in _GENERIC_WORDS}
+
+    def has_id(self, text: str) -> bool:
+        low = text.lower()
+        return bool((self._bid and self._bid.search(low)) or (self._part and self._part.search(low)))
+
+    def _same_name(self, filename: str) -> bool:
+        low = filename.lower()
+        return low in self.names or any(low.endswith(s) and low[:-len(s)] in self.names for s in _FILE_SUFFIXES)
+
+    def top(self, p: Path) -> bool:
+        return self.has_id(p.name) or self._same_name(p.name)
+
+    def nested(self, p: Path) -> bool:
+        return self.has_id(p.name) or (self._same_name(p.name) and p.parent.name.lower() in self._vendor_words)
+
+    def agent(self, plist: Path, raw: bytes) -> bool:
+        """A launchd plist is the app's when its name or label says so, or it starts the app's own files."""
+        if self.has_id(plist.name):
+            return True
+        try:
+            data = plistlib.loads(raw)
+        except Exception:
+            return False
+        if not isinstance(data, dict):
+            return False
+        owners = data.get("AssociatedBundleIdentifiers") or []
+        if self.has_id(str(data.get("Label") or "")) or any(
+                self.has_id(str(o)) for o in ([owners] if isinstance(owners, str) else owners)):
+            return True
+        args = data.get("ProgramArguments") or []
+        for arg in [data.get("Program") or ""] + (args if isinstance(args, list) else []):
+            low = str(arg).lower()
+            if self.app_path and f"{self.app_path}/".lower() in low:
+                return True
+            if any(f"/{n}.app/" in low or f"/application support/{n}/" in low for n in self.names):
+                return True
+        return False
+
+
+def _children(folder: Path) -> List[Path]:
+    """What's in a folder; nothing when it's missing or macOS won't let us look."""
     try:
-        for pattern in patterns:
-            # Direct children that match
-            try:
-                for child in base.glob(pattern):
-                    if child.exists():
-                        matches.add(child)
-            except PermissionError:
-                continue
+        return sorted(folder.iterdir())
+    except OSError:
+        return []
 
-            # Also check one level deeper (many apps create subfolders)
-            try:
-                for sub in base.iterdir():
-                    if sub.is_dir():
-                        try:
-                            for child in sub.glob(pattern):
-                                if child.exists():
-                                    matches.add(child)
-                        except PermissionError:
-                            continue
-            except PermissionError:
-                continue
-    except PermissionError:
-        pass  # Entire base dir is inaccessible
 
-    return matches
+def _find_matching_paths(base: Path, match: _Matcher) -> Set[Path]:
+    """The app's files and folders in `base`, and one level down for vendor folders."""
+    found: Set[Path] = set()
+    for child in _children(base):
+        if match.top(child):
+            found.add(child)  # goes to the Trash whole, so no need to look inside
+            continue
+        try:
+            is_folder = child.is_dir() and not child.is_symlink()
+        except OSError:
+            continue
+        if is_folder:
+            found.update(c for c in _children(child) if match.nested(c))
+    return found
 
 
 def find_leftovers(
@@ -151,31 +212,11 @@ def find_leftovers(
     excludes: Optional[Iterable[str]] = None,
 ) -> List[Path]:
     """
-    Discover all likely leftovers for this app.
-    Prioritizes exact bundle ID matches, then falls back to name-based.
+    Files and folders that belong to this app, biggest first (rules: _Matcher).
     """
     leftovers: Set[Path] = set()
     home = Path.home()
-
-    identifiers: List[str] = []
-    if app_info.bundle_id:
-        identifiers.append(app_info.bundle_id)
-    if app_info.name:
-        identifiers.append(app_info.name)
-    if app_info.executable:
-        identifiers.append(app_info.executable)
-
-    # Clean up identifiers (remove .app suffix etc.)
-    identifiers = [i for i in identifiers if i]
-
-    # Build glob patterns
-    patterns = []
-    for ident in identifiers:
-        safe = ident.replace(".", "*")  # com.company.app -> com*company*app
-        patterns.extend([
-            f"*{ident}*",
-            f"*{safe}*",
-        ])
+    match = _Matcher(app_info)
 
     # === User Library locations (highest confidence) ===
     library_locations = [
@@ -190,54 +231,30 @@ def find_leftovers(
         home / "Library" / "Cookies",
         home / "Library" / "Application Scripts",
     ]
-
     for loc in library_locations:
-        matches = _find_matching_paths(loc, patterns)
-        leftovers.update(matches)
+        leftovers.update(_find_matching_paths(loc, match))
 
-    # === LaunchAgents that reference the app ===
-    launch_agents_dir = home / "Library" / "LaunchAgents"
-    if launch_agents_dir.exists():
-        for plist in launch_agents_dir.glob("*.plist"):
-            try:
-                content = plist.read_text(errors="ignore").lower()
-                for ident in identifiers:
-                    if ident.lower() in content:
-                        leftovers.add(plist)
-                        break
-            except Exception:
+    # === Background items: the user's, then system-wide ones plus the helper
+    # program they run. System ones need the admin password (split_admin_items).
+    for folder in (home / "Library" / "LaunchAgents", _SYSTEM_LIBRARY / "LaunchAgents",
+                   _SYSTEM_LIBRARY / "LaunchDaemons"):
+        for plist in _children(folder):
+            if plist.suffix != ".plist":
                 continue
-
-    # Also check system LaunchAgents (we will mark them but usually skip)
-    for sys_dir in [Path("/Library/LaunchAgents")]:
-        if sys_dir.exists():
-            for plist in sys_dir.glob("*.plist"):
-                try:
-                    content = plist.read_text(errors="ignore").lower()
-                    for ident in identifiers:
-                        if ident.lower() in content:
-                            leftovers.add(plist)
-                except Exception:
-                    continue
-
-    # System LaunchDaemons that reference the app, plus the helper binary they
-    # run. Root-owned: removal needs the admin password (see split_admin_items).
-    for plist in Path("/Library/LaunchDaemons").glob("*.plist") if Path("/Library/LaunchDaemons").exists() else []:
-        try:
-            raw = plist.read_bytes()
-            content = raw.decode("utf-8", errors="ignore").lower()
-            if not any(ident.lower() in content for ident in identifiers):
+            try:
+                raw = plist.read_bytes()
+            except OSError:
+                raw = b""
+            if not match.agent(plist, raw):
                 continue
             leftovers.add(plist)
             try:
                 data = plistlib.loads(raw)
-                prog = data.get("Program") or (data.get("ProgramArguments") or [""])[0]
+                prog = Path(str(data.get("Program") or (data.get("ProgramArguments") or [""])[0]))
             except Exception:
-                prog = ""
-            if prog.startswith("/Library/PrivilegedHelperTools/") and Path(prog).exists():
-                leftovers.add(Path(prog))
-        except Exception:
-            continue
+                continue
+            if prog.parent == _SYSTEM_LIBRARY / "PrivilegedHelperTools" and prog.exists():
+                leftovers.add(prog)
 
     from localclean.core.scanner import _matches_exclude
 
@@ -530,11 +547,8 @@ def uninstall_app(
     table.add_column("Size", justify="right", style="yellow")
     table.add_column("Reason", style="dim")
 
-    for item in plan[:30]:  # Limit display
+    for item in plan:  # all of it: you can't agree to what you can't see
         table.add_row(str(item.path), human_size(item.size_bytes), item.reason)
-
-    if len(plan) > 30:
-        table.add_row("...", f"+ {len(plan) - 30} more", "")
 
     console.print(table)
     console.print(f"\n[bold red]Total to trash:[/] {human_size(total_size)}")
@@ -554,32 +568,34 @@ def uninstall_app(
             return
 
     user_items, admin_items = split_admin_items(plan)
-    moved, errors = 0, []
-    report_path = None
+    errors: List[str] = []
+    result = None
+    task = f"uninstall_{app_info.name.lower().replace(' ', '_')}"
     if user_items:
         result = execute_trash_plan(
             items=user_items,
             dry_run=False,
-            task_name=f"uninstall_{app_info.name.lower().replace(' ', '_')}",
+            task_name=task,
             force=True,  # We already confirmed above
         )
-        moved += result.items_moved
         errors += result.errors or []
-        report_path = result.report_path
     if admin_items:
         from localclean.protect import _admin_trash
         console.print(f"\n[yellow]{len(admin_items)} system item(s) need your Mac password.[/]")
-        ok, msg = _admin_trash([i.path for i in admin_items])
-        if ok:
-            moved += len(admin_items)
-        else:
+        ok, msg = _admin_trash(admin_items, task_name=task, result=result)
+        if not ok:
             errors.append(msg)
 
-    console.print(f"\n[green]Moved {moved} of {len(plan)} item(s) to Trash.[/]")
+    # Counted on disk, not from what each step claimed.
+    still = [i.path for i in plan if os.path.lexists(i.path)]
+    moved = len(plan) - len(still)
+    console.print(f"\n[{'yellow' if still else 'green'}]Moved {moved} of {len(plan)} item(s) to Trash.[/]")
+    for p in still:
+        console.print(f"[yellow]  Still there: {escape(str(p))}[/]")
     for e in errors:
         console.print(f"[red]  ✗ {e}[/]")
     vendor = find_vendor_uninstaller(app_info)
     if errors and vendor:
         console.print(f"[yellow]This app has its own uninstaller, which removes system parts properly:[/] {vendor}")
-    if report_path:
-        console.print(f"[dim]Report saved to {report_path}[/]")
+    if result and result.report_path:
+        console.print(f"[dim]Report saved to {result.report_path}[/]")

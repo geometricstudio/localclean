@@ -23,7 +23,9 @@ import pwd
 import re
 import subprocess
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Optional
+
+from localclean.core.paths import is_gone
 
 SYSTEM_UIDS = ("-2", "0")
 
@@ -125,26 +127,32 @@ class BtmReport:
                 out.setdefault(self.group_name(i), []).append(i)
         return out
 
-    def orphans(self, exists: Callable[[str], bool] = os.path.exists) -> List[BtmItem]:
+    def orphans(self, exists: Optional[Callable[[str], bool]] = None) -> List[BtmItem]:
         """Stale entries: the plist or app is already gone, but macOS still lists it.
 
         Nothing to delete; harmless. macOS drops them when its Background
-        Items database is reset.
+        Items database is reset. A file we aren't allowed to see isn't listed.
         """
+        gone = (lambda p: not exists(p)) if exists else is_gone
         out = []
         for i in self.relevant:
-            if i.url.startswith("/") and not exists(real_path(i.url)):
+            if i.url.startswith("/") and gone(real_path(i.url)):
                 out.append(i)
         return out
 
-    def dead_helpers(self, exists: Callable[[str], bool] = os.path.exists) -> List[BtmItem]:
+    def dead_helpers(self, exists: Optional[Callable[[str], bool]] = None) -> List[BtmItem]:
         """Helpers left behind by a removed app: the plist is still there, but
-        the program it starts no longer exists. Safe to remove."""
+        the program it starts no longer exists. Safe to remove.
+
+        Only when the program is certainly gone. If its folder can't be read,
+        the helper may be working, so it is left out."""
+        gone = (lambda p: not exists(p)) if exists else is_gone
+        exists = exists or os.path.exists
         out = []
         for i in self.relevant:
             url, exe = real_path(i.url), real_path(i.executable)
             if (url.endswith(".plist") and exists(url)
-                    and exe.startswith("/") and not exists(exe)):
+                    and exe.startswith("/") and gone(exe)):
                 out.append(i)
         return out
 

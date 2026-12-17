@@ -235,10 +235,10 @@ class DashboardApi:
                 "count": len(plan),
                 "bytes": sum(i.size_bytes for i in plan),
                 "size": human_size(sum(i.size_bytes for i in plan)),
-                "items": [str(i.path) for i in user[:20]],
+                "items": [str(i.path) for i in user],
                 "user_count": len(user),
                 "admin_count": len(admin),
-                "admin_items": [str(i.path) for i in admin[:20]],
+                "admin_items": [str(i.path) for i in admin],
                 "vendor_uninstaller": str(vendor) if vendor else "",
             })
         except Exception as e:
@@ -261,22 +261,20 @@ class DashboardApi:
                 return json.dumps({"success": True, "moved": 0, "total": 0,
                                    "message": "No leftovers found", "still_present": []})
             user, admin = split_admin_items(plan)
-            moved, errors, report = 0, [], ""
+            errors, report, result = [], "", None
+            task = f"uninstall_{info.name.lower().replace(' ', '_')}"
             if user:
                 result = execute_trash_plan(
-                    user, dry_run=False,
-                    task_name=f"uninstall_{info.name.lower().replace(' ', '_')}",
-                    force=True,
+                    user, dry_run=False, task_name=task, force=True,
                 )
-                moved += result.items_moved
                 errors += result.errors or []
                 report = str(result.report_path or "")
             if admin and include_admin:
                 from localclean.protect import _admin_trash
-                ok, msg = _admin_trash([i.path for i in admin])
+                ok, msg = _admin_trash(admin, task_name=task, result=result)
                 if not ok:
                     errors.append(msg)
-            still = [str(i.path) for i in plan if i.path.exists()]
+            still = [str(i.path) for i in plan if os.path.lexists(i.path)]
             moved = len(plan) - len(still)
             return json.dumps({
                 "success": True,
@@ -484,7 +482,7 @@ class DashboardApi:
             from localclean.core.executor import TrashItem, execute_trash_plan
             user = [p for p, _ in paths if not needs_admin(p)]
             admin = [p for p, _ in paths if needs_admin(p)]
-            errors = []
+            errors, res = [], None
             if user:
                 for p in user:
                     try:
@@ -500,7 +498,7 @@ class DashboardApi:
                 errors += res.errors or []
             if admin:
                 from localclean.protect import _admin_trash
-                ok, msg = _admin_trash(admin)
+                ok, msg = _admin_trash(admin, task_name="dead_helpers", result=res)
                 if not ok:
                     errors.append(msg)
             still = [str(p) for p, _ in paths if p.exists()]

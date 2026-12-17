@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 from dataclasses import dataclass, asdict
 from datetime import datetime
@@ -102,12 +103,18 @@ def _get_report_dir() -> Path:
 def generate_detailed_report(
     result: ExecutionResult,
     task_name: str = "cleanup",
+    base_name: str = "",
 ) -> Path:
-    """Generate both JSON and human-readable Markdown report."""
+    """Generate both JSON and human-readable Markdown report.
+
+    `base_name` rewrites an existing report (see record_moves).
+    """
     timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     report_dir = _get_report_dir()
 
-    base_name = f"{timestamp}_{task_name}"
+    # Task names can contain an app's own name, which may hold "/" or "..".
+    safe_task = re.sub(r"[^\w.-]+", "_", task_name)
+    base_name = base_name or f"{timestamp}_{safe_task}"
     json_path = report_dir / f"{base_name}.json"
     md_path = report_dir / f"{base_name}.md"
 
@@ -187,6 +194,22 @@ def generate_detailed_report(
     latest.write_text(str(md_path))
 
     return md_path
+
+
+def record_moves(items: List[TrashItem], task_name: str,
+                 result: Optional[ExecutionResult] = None) -> ExecutionResult:
+    """Write items moved some other way (the admin password dialog) into a report.
+
+    With `result`, they are added to that cleanup's own report, so one `undo`
+    covers the whole cleanup instead of only its last part.
+    """
+    result = result or ExecutionResult(plan=[], executed=True)
+    result.plan = list(result.plan) + list(items)
+    result.items_moved += len(items)
+    result.total_bytes_moved += sum(i.size_bytes for i in items)
+    base = result.report_path.stem if result.report_path else ""
+    result.report_path = generate_detailed_report(result, task_name=task_name, base_name=base)
+    return result
 
 
 def preview_plan(items: List[TrashItem], title: str = "Cleanup Plan") -> None:

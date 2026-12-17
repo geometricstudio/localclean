@@ -16,12 +16,14 @@ import json
 import os
 import plistlib
 import shlex
+import shutil
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Set, Tuple, Union
 
-from localclean.core.executor import TrashItem
+from localclean.core.executor import ExecutionResult, TrashItem, record_moves
+from localclean.core.paths import GONE, UNKNOWN, path_state
 from localclean.core.scanner import run_du_size
 
 
@@ -130,6 +132,30 @@ def _expand_bad() -> List[Path]:
     return out
 
 
+# Where launchd looks for a program given by name only ("python3").
+_LAUNCHD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
+
+
+def _agent_program(prog: str) -> Tuple[Optional[Path], bool, str]:
+    """(program, trashable, note). Program is None when it can't be found.
+
+    Only a full path that is certainly missing makes an agent trashable.
+    """
+    if "/" not in prog:
+        found = shutil.which(prog, path=_LAUNCHD_PATH)
+        return (Path(found), False, "") if found else (
+            None, False, f"Starts '{prog}' by name only, and it isn't in the standard folders. Check it yourself.")
+    pp = Path(prog).expanduser()
+    if not pp.is_absolute():
+        return None, False, f"Starts '{prog}', which is not a full path. Check it yourself."
+    state = path_state(pp)
+    if state == GONE:
+        return None, True, "Program path missing — leftover agent."
+    if state == UNKNOWN:
+        return None, False, "macOS won't let localclean see its program, so it may be working. Check it yourself."
+    return pp, False, ""
+
+
 def _unsigned_user_agents() -> List[ThreatHit]:
     hits: List[ThreatHit] = []
     agents = Path.home() / "Library" / "LaunchAgents"
@@ -146,15 +172,15 @@ def _unsigned_user_agents() -> List[ThreatHit]:
             prog = args[0] if args else None
         if not prog:
             continue
-        pp = Path(str(prog)).expanduser()
-        if not pp.exists():
+        pp, trashable, note = _agent_program(str(prog))
+        if pp is None:
             hits.append(ThreatHit(
-                title=f"Broken LaunchAgent: {plist.stem}",
+                title=f"{'Broken' if trashable else 'Unclear'} LaunchAgent: {plist.stem}",
                 path=plist,
                 size_bytes=plist.stat().st_size,
                 kind="unsigned",
-                note="Program path missing — leftover agent.",
-                trashable=True,
+                note=note,
+                trashable=trashable,
             ))
             continue
         if str(pp).startswith("/System/") or str(pp).startswith("/usr/"):
@@ -255,85 +281,129 @@ def _unload(path: Path) -> None:
         )
 
 
-def _admin_trash(paths: List[Path]) -> Tuple[bool, str]:
-    """Move root-owned files to the user Trash via a one-shot admin dialog."""
+def _free_trash_name(p: Path, trash: Path, taken: Set[str]) -> Path:
+    """A name in the Trash that nothing has: not on disk, not promised to another item.
+
+    Compared in lower case, because the Mac's disk treats Foo and foo as one name.
+    """
+    dest, n = trash / p.name, 1
+    while dest.name.lower() in taken or os.path.lexists(dest):
+        dest = trash / f"{p.stem} ({n}){p.suffix}"
+        n += 1
+    taken.add(dest.name.lower())
+    return dest
+
+
+def _admin_trash(items: Sequence[Union[Path, TrashItem]], task_name: str = "admin_removal",
+                 result: Optional[ExecutionResult] = None) -> Tuple[bool, str]:
+    """Move root-owned files to the user Trash via a one-shot admin dialog.
+
+    Returns (every item is gone from its old place, message). What really moved
+    is checked on disk, then saved in a report: in `result`'s report when the
+    same cleanup already wrote one.
+    """
     trash = Path.home() / ".Trash"
     trash.mkdir(parents=True, exist_ok=True)
+    plan = [i if isinstance(i, TrashItem)
+            else TrashItem(path=Path(i), size_bytes=0, category="admin", reason=task_name)
+            for i in items]
+    if not plan:
+        return True, "nothing"
     parts: List[str] = []
-    for p in paths:
+    dests: List[Path] = []
+    taken: Set[str] = set()
+    there = [os.path.lexists(i.path) for i in plan]
+    for item in plan:
+        p = item.path
         _unload(p)
         if p.suffix == ".plist":
             try:
                 label = plistlib.loads(p.read_bytes()).get("Label") or p.stem
             except Exception:
                 label = p.stem
-            parts.append(f"/bin/launchctl bootout system/{shlex.quote(label)} 2>/dev/null || true")
-        dest = trash / p.name
-        n = 1
-        while dest.exists():
-            dest = trash / f"{p.stem} ({n}){p.suffix}"
-            n += 1
-        parts.append(f"/bin/mv {shlex.quote(str(p))} {shlex.quote(str(dest))}")
-    if not parts:
-        return True, "nothing"
-    shell = " ; ".join(parts)
+            parts.append(f"/bin/launchctl bootout system/{shlex.quote(str(label))} 2>/dev/null || true")
+        dest = _free_trash_name(p, trash, taken)
+        dests.append(dest)
+        # -n: never replace anything already in the Trash.
+        parts.append(f"/bin/mv -n {shlex.quote(str(p))} {shlex.quote(str(dest))} 2>&1")
+    # One failed move must not look like a failed password dialog, so the
+    # script always ends well and each item is checked afterwards.
+    shell = " ; ".join(parts + ["true"])
     # AppleScript string literal: only \ and " need escaping. json.dumps()
     # turned non-ASCII names ("Café Helper.plist") into \u00e9, which
     # AppleScript doesn't understand, so mv was handed the wrong path.
     literal = '"' + shell.replace("\\", "\\\\").replace('"', '\\"') + '"'
     osa = f"do shell script {literal} with administrator privileges"
+    problem = output = ""
     try:
         r = subprocess.run(
             ["osascript", "-e", osa],
             capture_output=True, text=True, timeout=180,
         )
+        output = (r.stdout or "").strip()
+        if r.returncode != 0:
+            err = (r.stderr or r.stdout or "").strip()
+            if "-128" in err or "canceled" in err.lower() or "cancelled" in err.lower():
+                problem = "Password dialog cancelled — nothing more was moved."
+            else:
+                problem = err or f"osascript exit {r.returncode}"
     except subprocess.TimeoutExpired:
-        return False, "Timed out waiting for the password dialog."
-    if r.returncode == 0:
-        return True, "Moved to Trash (admin)."
-    err = (r.stderr or r.stdout or "").strip()
-    if "-128" in err or "User canceled" in err.lower() or "cancelled" in err.lower():
-        return False, "Password dialog cancelled — file is still there."
-    return False, err or f"osascript exit {r.returncode}"
+        problem = "Timed out waiting for the password dialog."
+
+    moved: List[TrashItem] = []
+    still: List[Path] = []
+    for item, dest, was_there in zip(plan, dests, there):
+        if os.path.lexists(item.path):
+            still.append(item.path)
+        elif was_there and os.path.lexists(dest):
+            item.trash_path = dest
+            moved.append(item)
+    if moved:
+        try:
+            record_moves(moved, task_name, result)
+        except OSError as e:
+            return False, f"Moved to Trash, but the undo report could not be saved: {e}"
+    if still:
+        why = problem or output or "macOS refused"
+        return False, f"{len(still)} of {len(plan)} system item(s) not moved: {why}"
+    if problem:
+        return False, problem
+    return True, "Moved to Trash (admin)."
 
 
 def execute_protect(report: Optional[ProtectReport] = None) -> Tuple[int, List[str]]:
     """Unload + trash leftovers. Root-owned files trigger one admin password dialog."""
-    from localclean.core.executor import TrashItem, execute_trash_plan
+    from localclean.core.executor import execute_trash_plan
 
     report = report or scan_threats()
     user_plan: List[TrashItem] = []
-    admin_paths: List[Path] = []
+    admin_items: List[TrashItem] = []
     for h in report.trashable:
         if not h.path or not h.path.exists():
             continue
+        item = TrashItem(path=h.path, size_bytes=h.size_bytes, category="threat_pua", reason=h.note)
         if os.access(h.path, os.W_OK):
             _unload(h.path)
-            user_plan.append(TrashItem(
-                path=h.path,
-                size_bytes=h.size_bytes,
-                category="threat_pua",
-                reason=h.note,
-            ))
+            user_plan.append(item)
         else:
-            admin_paths.append(h.path)
+            admin_items.append(item)
 
     moved = 0
     errors: List[str] = []
+    result: Optional[ExecutionResult] = None
     if user_plan:
         result = execute_trash_plan(
             user_plan, dry_run=False, task_name="protect", force=True,
         )
         moved += result.items_moved
         errors.extend(result.errors)
-    if admin_paths:
-        ok, msg = _admin_trash(admin_paths)
-        if ok:
-            moved += len(admin_paths)
-        else:
+    if admin_items:
+        ok, msg = _admin_trash(admin_items, task_name="protect", result=result)
+        still = [i.path for i in admin_items if os.path.lexists(i.path)]
+        moved += len(admin_items) - len(still)
+        if not ok:
             errors.append(msg)
-            for p in admin_paths:
-                errors.append(f"Still present: {p}")
+            errors.extend(f"Still present: {p}" for p in still)
     return moved, errors
 
 
